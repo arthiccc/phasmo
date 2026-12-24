@@ -1,3 +1,5 @@
+<img src="assets/icon.png" width="96" alt="phasmo logo, a ghost made of laser dots">
+
 # phasmo
 
 [![download for windows](https://img.shields.io/badge/%E2%AC%87%20download%20for%20windows-ff9f2e?style=for-the-badge)](https://github.com/arthiccc/phasmo/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
