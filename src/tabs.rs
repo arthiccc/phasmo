@@ -98,22 +98,30 @@ fn picks(room: &Room, help: Help, tier: usize) -> &[Pick] {
 }
 
 /// One line on how to place it, for the room under the mouse.
-fn advice(room: &Room, help: Help, tier: usize) -> String {
+fn advice(room: &Room, all: &[Room], help: Help, tier: usize) -> String {
     let p = picks(room, help, tier);
-    let Some(first) = p.first() else { return format!("{}: no good spot found", room.label) };
+    let Some(first) = p.first() else { return format!("{}: no good spot found in this part", room.label) };
     let share = format!("{:.0}%", first.share * 100.0);
     let how = match (help, tier) {
-        (Help::Dots, 0) => format!("D.O.T.S 1 next to the wall, facing the arrow. It reaches {share} of the floor the ghost can stand on."),
-        (Help::Dots, 1) => format!("D.O.T.S 2 on the floor. It reaches {share}."),
+        (Help::Dots, 0) => format!("D.O.T.S 1 next to the wall, facing the arrow, catches {share} of its D.O.T.S walks."),
+        (Help::Dots, 1) => format!("D.O.T.S 2 on the floor catches {share} of its D.O.T.S walks."),
         (Help::Dots, _) => match p.get(1) {
-            Some(two) => format!("D.O.T.S 3 on the wall reaches {share}. With a second one: {:.0}%.", two.share * 100.0),
-            None => format!("D.O.T.S 3 on the wall reaches {share}. A second one adds next to nothing."),
+            Some(two) => format!("D.O.T.S 3 on the wall catches {share} of its D.O.T.S walks. With a second one: {:.0}%.", two.share * 100.0),
+            None => format!("D.O.T.S 3 on the wall catches {share} of its D.O.T.S walks. A second one adds little."),
         },
-        (Help::Camera, _) => format!("tripod here, facing the arrow. It sees {share} of the floor."),
-        (Help::Book, _) => format!("the ghost can reach the book from {share} of the floor, the most of any spot."),
-        _ => format!("tier {} covers {share}. Stand here with the Spirit Box too, it has the same range.", tier + 1),
+        (Help::Camera, _) => format!("tripod here, facing the arrow, sees {share} of its D.O.T.S walks."),
+        (Help::Book, _) => format!("the ghost stands close enough to touch the book {share} of the time."),
+        _ => format!("tier {} covers it {share} of the time. Stand here with the Spirit Box too, it has the same range.", tier + 1),
     };
-    format!("{}: {how}", room.label)
+    // One game room can be several real ones. Say so when another part is the better place.
+    let better = all.iter().filter(|r| r.whole == room.whole && r.part != room.part)
+        .filter_map(|r| picks(r, help, tier).first().map(|p| (p.share, &r.label))).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|b| b.0 > first.share + 0.03);
+    let more = match better {
+        Some((s, label)) => format!(" Better: {label}, {:.0}%.", s * 100.0),
+        None if room.part.1 > 1 => " Best part of this room.".into(),
+        None => String::new(),
+    };
+    format!("{}: {how}{more}", room.label)
 }
 
 pub struct MapTab {
@@ -353,7 +361,7 @@ impl MapTab {
             // The room whose name is closest to the mouse.
             let chosen = touch.hover_pos().and_then(|m| floor.rooms.iter().min_by(|a, b| spot(a.centre).distance(m).total_cmp(&spot(b.centre).distance(m))));
             line = match chosen {
-                Some(room) => advice(room, self.help, self.tier),
+                Some(room) => advice(room, &floor.rooms, self.help, self.tier),
                 None => "Point at a room to see what the spot covers.".into(),
             };
             for room in &floor.rooms {
@@ -534,13 +542,22 @@ impl RollTab {
     }
 }
 
-const GUIDE: &str = include_str!("../docs/guide.md");
+/// Git on Windows may have changed the line endings.
+static GUIDE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| plain_lines(include_str!("../docs/guide.md")));
+
+fn plain_lines(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
 /// Guide sections in the order of the team size buttons.
 const TEAMS: [&str; 4] = ["Solo", "Duo", "Trio", "Squad"];
 
 /// The text of one "## " section.
 fn section(title: &str) -> &'static str {
-    GUIDE.split("\n## ").find_map(|s| s.strip_prefix(title)?.strip_prefix('\n')).unwrap_or_default()
+    find_section(&GUIDE, title)
+}
+
+fn find_section<'a>(guide: &'a str, title: &str) -> &'a str {
+    guide.split("\n## ").find_map(|s| s.strip_prefix(title)?.strip_prefix('\n')).unwrap_or_default()
 }
 
 /// Draws the bits of markdown the guide uses: bold lines, lists and one kind of table.
@@ -629,6 +646,13 @@ mod tests {
         for title in TEAMS.into_iter().chain(["Placement", "Ghosts that change with team size", "By difficulty", "Everyone"]) {
             assert!(section(title).len() > 100, "{title}");
         }
+    }
+
+    #[test]
+    fn guide_works_with_windows_line_endings() {
+        let windows = GUIDE.replace('\n', "\r\n");
+        assert!(find_section(&windows, "Solo").is_empty());
+        assert_eq!(find_section(&plain_lines(&windows), "Solo"), section("Solo"));
     }
 
     #[test]

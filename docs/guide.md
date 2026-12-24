@@ -142,7 +142,7 @@ Ghost events and abilities take more on top, so treat these as the best case.
 **In the room**
 
 - Large map: players 1 and 4 split up to find the room, one with EMF, one with UV. Players 2 and 3 wait at the entrance with the heavy stuff.
-- Player 2 places the first D.O.T.S, player 4 the second one on the orange spot of the map. In a normal bedroom two tier 3 projectors cover almost the whole floor.
+- Player 2 places the first D.O.T.S, player 4 the second one on the orange spot of the map. In most bedrooms one tier 3 projector catches over 9 of 10 walks. The second one is for big or split rooms.
 - Player 3 puts down the crucifix, then only holds incense.
 - Players 2 and 4 go to the truck. Two people at 100% keep the average at 50% or more.
 
@@ -161,34 +161,49 @@ Ghost events and abilities take more on top, so treat these as the best case.
 
 ## Placement
 
-Open the Map tab and pick D.O.T.S, Camera, Book or Crucifix next to "Best spot for". Every room gets its own spot, and the percentage is how much of the floor the ghost can stand on that it covers.
+Open the Map tab and pick D.O.T.S, Camera, Book or Crucifix next to "Best spot for". Every part of every room gets its own spot, hallways too.
+
+**How the ghost moves**
+
+- It uses real pathfinding on the walkable floor. It goes around furniture and walks into hallways and other rooms.
+- Most of the time it walks to a random point within 3 m of where it stands.
+- Sometimes it goes far, 5 to 11 m. That happens about 1 in 10 times on Amateur and Intermediate, and 3 in 10 from Professional up. The Goryo never does.
+- Between walks it can go back to a random point in its favourite room.
+- The game can count several real rooms as one. In Ridgeview the bedroom, the bathroom, the closet and the room at the far end are all "Master Bedroom". Each piece has the same chance, however small it is.
+
+**How D.O.T.S works**
+
+- Each time a D.O.T.S ghost wants to wander, it has a 33% chance to do a D.O.T.S walk instead.
+- The walk lasts up to 4 seconds and goes to a random point in its favourite room, 2 m away or more if possible.
+- If someone is in the room with it, 60% of the walks go to the nearest player instead. So stand still inside the lit area and let it come to you.
+- The Goryo only does it with nobody in the room.
 
 **D.O.T.S**
 
-- Tier 1: 7.5 m far, but only 60 degrees wide. Next to a wall, looking along the longest line of the room.
-- Tier 2: a ball of 2.4 m. Middle of the free floor. Good in bathrooms, weak in living rooms.
-- Tier 3: 7 m far, 108 degrees wide. On the middle of a long wall. The second one goes opposite.
+- Tier 1: 7.5 m far, but only 60 degrees wide.
+- Tier 2: a ball of 2.4 m. Very good in small rooms, weak in big ones.
+- Tier 3: 7 m far, 108 degrees wide, on a wall. The orange spot is for a second one.
+- In a room with several parts, start with the part that says "Best part of this room".
 
 **Camera and tripod**
 
-- The camera sees 80 degrees. A corner of a room is 90, so a corner shows nearly everything. The middle of a wall shows less.
-- Do not put it next to a door. You walk into it, and the door blocks the view.
+- The camera sees 80 degrees. Its spot is the one that has the most D.O.T.S walks in view.
 - For recordings the target has to be within 5 m. Looking works further.
-- Point it at the area that D.O.T.S lights up, so one camera checks both.
 
 **Book**
 
-- The ghost reaches about 1.5 m. Put the book in the open middle of the floor, not in a corner or behind furniture.
+- The ghost reaches about 1.5 m, so the book goes where it stands most often.
 
 **Crucifix and Spirit Box**
 
-- Both reach 3, 4 and 5 m by tier, and so does incense. The crucifix also works through walls.
+- Both reach 3, 4 and 5 m by tier, and so does incense. The crucifix only checks the distance, so walls do not matter.
 - The best crucifix spot is also the best place to stand with the Spirit Box.
 
 **How sure is this**
 
-- Ranges and angles are read from the items in the game files. Walls and furniture come from the level.
-- It treats every free spot on the floor as equally likely. The game picks where the ghost really goes, so a high percentage is a better chance, not a promise.
+- The movement rules, ranges and angles are read from the game's code and files, walls and furniture from the level.
+- The percentages come from 160 simulated walks per room. They count walks to random points, not the ones to a player.
+- Doors count as closed for the view. Long trips are not simulated. How often it goes back to its room is my guess.
 
 ## Ghosts that change with team size
 

@@ -72,8 +72,13 @@ impl Floor {
 }
 
 #[derive(Clone, Debug)]
+/// One separate part of a room. The game can treat a bedroom with its bathroom as one room.
 pub struct Room {
     pub label: String,
+    /// Number of this part, and how many there are.
+    pub part: (usize, usize),
+    /// The whole room this belongs to.
+    pub whole: usize,
     pub centre: place::P,
     pub picks: Picks,
     /// Corners of the boxes that make up the room.
@@ -289,6 +294,9 @@ struct Solid {
     high: V3,
     /// Seen from above.
     corners: [place::P; 4],
+    wall: bool,
+    /// An L shaped wall. Only its outline is known.
+    bent: bool,
 }
 
 fn cross(a: V3, b: V3) -> V3 {
@@ -321,12 +329,15 @@ impl Solid {
             low: std::array::from_fn(|k| c[k] - reach[k]),
             high: std::array::from_fn(|k| c[k] + reach[k]),
             corners: [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, z)| [0, 2].map(|k| c[k] + axes[0][k] * x + axes[2][k] * z)),
+            wall: false,
+            bent: false,
         }))
     }
     /// Whether a point is inside, or within `slack` metres of it.
     fn holds(&self, p: V3, slack: f32) -> bool {
         let d = std::array::from_fn(|i| p[i] - self.centre[i]);
-        (0..3).all(|i| dot(self.inverse[i], d).abs() <= 1.0 + slack / self.half[i])
+        // Slack is for the sides, not for the height.
+        (0..3).all(|i| dot(self.inverse[i], d).abs() <= 1.0 + if i == 1 && slack < 0.0 { 0.0 } else { slack / self.half[i] })
     }
     fn touches(&self, low: V3, high: V3) -> bool {
         (0..3).all(|i| self.low[i] < high[i] && self.high[i] > low[i])
@@ -389,41 +400,96 @@ fn solids(s: &mut Scene, data: &Path) -> Res<Vec<Solid>> {
             let size = vec3(&mut c)?;
             (vec3(&mut c)?, size)
         };
-        let Some(b) = Solid::new(s, transform, centre, size)? else { continue };
-        // Corner pieces are L shaped, so the box around them would fill the room. The room's own edge covers them.
-        if layer == WALLS && (b.high[0] - b.low[0]).min(b.high[2] - b.low[2]) > 0.6 {
-            continue;
-        }
+        let Some(mut b) = Solid::new(s, transform, centre, size)? else { continue };
+        // The box around an L shaped corner piece would fill the room, so it only counts between rooms.
+        b.wall = layer == WALLS;
+        b.bent = b.wall && (b.high[0] - b.low[0]).min(b.high[2] - b.low[2]) > 0.6;
         out.push(b);
     }
     Ok(out)
 }
 
-/// The walkable floor of a room, and the directions its walls face.
-fn grid(boxes: &[Solid], solids: &[Solid]) -> (Grid, Vec<place::P>) {
-    let edge = |i: usize, high: bool| boxes.iter().map(|b| if high { b.high[i] } else { b.low[i] }).fold(if high { f32::MIN } else { f32::MAX }, if high { f32::max } else { f32::min });
-    let (low, high): (V3, V3) = (std::array::from_fn(|i| edge(i, false)), std::array::from_fn(|i| edge(i, true)));
-    let step = ((high[0] - low[0]) * (high[2] - low[2]) / 1600.0).sqrt().max(0.25);
-    let (width, height) = (((high[0] - low[0]) / step).ceil().max(1.0) as usize, ((high[2] - low[2]) / step).ceil().max(1.0) as usize);
-    // Between what a ghost steps over and its height.
-    let (feet, head) = (low[1] + 0.4, low[1] + 1.5);
-    let near: Vec<&Solid> = solids.iter().filter(|b| b.touches([low[0], feet, low[2]], [high[0], head, high[2]])).collect();
-    let mut g = Grid { origin: [low[0], low[2]], step, width, height, inside: Vec::new(), walk: Vec::new(), tall: Vec::new() };
-    for i in 0..width * height {
-        let (x, z) = (low[0] + ((i % width) as f32 + 0.5) * step, low[2] + ((i / width) as f32 + 0.5) * step);
-        let inside = boxes.iter().any(|b| b.holds([x, b.centre[1], z], 0.0));
-        let (mut free, mut tall) = (true, false);
-        for b in near.iter().filter(|_| inside) {
-            let y = b.centre[1].clamp(feet, head);
-            if b.holds([x, y, z], 0.15) {
-                free = false;
-                tall |= b.low[1] < low[1] + 1.1 && b.high[1] > low[1] + 1.1 && b.holds([x, y, z], 0.0);
+/// Everything needed to work out one room.
+struct Work {
+    label: String,
+    at: V3,
+    boxes: Vec<Solid>,
+    /// The boxes the ghost picks random places from.
+    areas: Vec<[place::P; 3]>,
+}
+
+/// Boxes with a free view between them are one part. `own` is the box of each square, from 1.
+/// Returns the part of each box, from 1, largest first.
+fn parts(boxes: &[Solid], own: &[u8], open: &[bool], width: usize) -> Vec<u8> {
+    let mut part: Vec<u8> = (1..=boxes.len() as u8).collect();
+    // How many squares two boxes share a free edge on.
+    let mut links: HashMap<(u8, u8), usize> = HashMap::new();
+    for i in (0..own.len()).filter(|i| own[*i] > 0 && open[*i]) {
+        for n in [i + 1, i + width] {
+            if n < own.len() && own[n] > 0 && own[n] != own[i] && open[n] {
+                *links.entry((own[i].min(own[n]), own[i].max(own[n]))).or_default() += 1;
             }
         }
-        g.inside.push(inside);
-        g.walk.push(inside && free);
-        g.tall.push(tall);
     }
+    for ((a, b), _) in links.into_iter().filter(|l| l.1 >= 2) {
+        let (from, to) = (part[a as usize - 1].max(part[b as usize - 1]), part[a as usize - 1].min(part[b as usize - 1]));
+        part.iter_mut().filter(|p| **p == from).for_each(|p| *p = to);
+    }
+    let area = |p: u8| -> f32 { boxes.iter().zip(&part).filter(|(_, q)| **q == p).map(|(b, _)| b.half[0] * b.half[2]).sum() };
+    let mut order = part.clone();
+    order.sort_unstable();
+    order.dedup();
+    order.sort_by(|a, b| area(*b).total_cmp(&area(*a)));
+    part.iter().map(|p| order.iter().position(|o| o == p).unwrap_or(0) as u8 + 1).collect()
+}
+
+/// Works out one room, with the rooms and hallways around it.
+fn furnish(work: &Work, whole: usize, all: &[Work], solids: &[Solid], doors: &[V3]) -> Vec<Room> {
+    let boxes = &work.boxes;
+    let edge = |i: usize, high: bool| boxes.iter().map(|b| if high { b.high[i] } else { b.low[i] }).fold(if high { f32::MIN } else { f32::MAX }, if high { f32::max } else { f32::min });
+    let (low, high): (V3, V3) = (std::array::from_fn(|i| edge(i, false)), std::array::from_fn(|i| edge(i, true)));
+    // The ghost can step a few metres out of the room.
+    let margin = 3.0;
+    let start = [low[0] - margin, low[2] - margin];
+    let size = [high[0] - low[0] + margin * 2.0, high[2] - low[2] + margin * 2.0];
+    let step = (size[0] * size[1] / 6000.0).sqrt().max(0.2);
+    let (width, height) = ((size[0] / step).ceil() as usize, (size[1] / step).ceil() as usize);
+    // Between what a ghost steps over and its height.
+    let (feet, head) = (low[1] + 0.4, low[1] + 1.5);
+    let reach = ([start[0], feet, start[1]], [start[0] + size[0], head, start[1] + size[1]]);
+    let near: Vec<&Solid> = solids.iter().filter(|b| b.touches(reach.0, reach.1)).collect();
+    let others: Vec<&Solid> = all.iter().flat_map(|w| &w.boxes)
+        .filter(|b| (b.low[1] - low[1]).abs() < 1.0 && b.touches([reach.0[0], b.low[1] - 1.0, reach.0[2]], [reach.1[0], b.high[1] + 1.0, reach.1[2]])).collect();
+    let doors: Vec<place::P> = doors.iter().filter(|d| d[1] > low[1] - 1.0 && d[1] < high[1] + 0.5).map(|d| [d[0], d[2]]).collect();
+    let mut g = Grid { origin: start, step, width, height, part: Vec::new(), walk: Vec::new(), open: Vec::new() };
+    for i in 0..width * height {
+        let (x, z) = (start[0] + ((i % width) as f32 + 0.5) * step, start[1] + ((i / width) as f32 + 0.5) * step);
+        let within = |b: &Solid, slack: f32| b.holds([x, b.centre[1], z], slack);
+        let own = boxes.iter().position(|b| within(b, 0.0)).map_or(0, |b| b as u8 + 1);
+        let inside = own > 0 || others.iter().any(|b| within(b, 0.0));
+        // Next to the edge of a room is where its walls are.
+        let edge = inside && !others.iter().any(|b| within(b, -step));
+        // The strip between two rooms is a wall, a doorway or an open passage.
+        let strip = !inside && others.iter().filter(|b| within(b, 0.4)).count() > 1;
+        let doorway = (strip || edge) && doors.iter().any(|d| (d[0] - x).hypot(d[1] - z) < 1.0);
+        let (mut free, mut tall) = (true, false);
+        if inside || strip {
+            for b in near.iter().filter(|b| strip || edge || !b.bent) {
+                let y = b.centre[1].clamp(feet, head);
+                // Walls can be thinner than a square, so they reach out a little.
+                let slack = if b.bent { 0.0 } else if b.wall { step * 0.55 } else { 0.0 };
+                if b.holds([x, y, z], if strip || b.bent { slack } else { slack.max(0.15) }) {
+                    free = false;
+                    tall |= b.low[1] < low[1] + 1.1 && b.high[1] > low[1] + 1.1 && b.holds([x, y, z], slack);
+                }
+            }
+        }
+        g.part.push(own);
+        g.walk.push((inside && free) || doorway || (strip && free));
+        g.open.push((inside && !tall) || (strip && free && !doorway));
+    }
+    let part = parts(boxes, &g.part, &g.open, width);
+    g.part.iter_mut().filter(|p| **p > 0).for_each(|p| *p = part[*p as usize - 1]);
     // The room's own two flat axes, both ways.
     let main = boxes.iter().max_by(|a, b| (a.half[0] * a.half[2]).total_cmp(&(b.half[0] * b.half[2])));
     let mut sides = Vec::new();
@@ -431,7 +497,20 @@ fn grid(boxes: &[Solid], solids: &[Solid]) -> (Grid, Vec<place::P>) {
         let l = row[0].hypot(row[2]).max(1e-6);
         sides.extend([[row[0] / l, row[2] / l], [-row[0] / l, -row[2] / l]]);
     }
-    (g, sides)
+    let count = part.iter().copied().max().unwrap_or(0);
+    let picks = place::solve(&g, &work.areas, &sides, &doors, count);
+    picks.into_iter().enumerate().map(|(n, picks)| {
+        let mine: Vec<&Solid> = boxes.iter().zip(&part).filter(|(_, p)| **p as usize == n + 1).map(|(b, _)| b).collect();
+        let main = mine.iter().max_by(|a, b| (a.half[0] * a.half[2]).total_cmp(&(b.half[0] * b.half[2])));
+        Room {
+            label: if n == 0 { work.label.clone() } else { format!("{} ({})", work.label, n + 1) },
+            part: (n + 1, count as usize),
+            whole,
+            centre: main.map_or([0.0; 2], |b| [b.centre[0], b.centre[2]]),
+            picks,
+            outline: mine.iter().map(|b| b.corners).collect(),
+        }
+    }).collect()
 }
 
 #[derive(Clone)]
@@ -527,26 +606,59 @@ pub fn load(data: &Path, number: usize, scripts: &HashMap<i64, String>) -> Res<V
     }
     let solids = solids(&mut s, data)?;
     // Height, position on the floor and the finished room.
-    let mut rooms = Vec::new();
+    let mut works = Vec::new();
     for raw in s.all("LevelRoom")? {
         let (parts, object) = s.owner(&raw)?;
         let Some(label) = room_name(&object) else { continue };
-        // The largest box is the room itself, others are corners.
-        let area = |b: &(i64, V3, V3)| b.2[0] * b.2[2];
-        if let Some((id, centre, _)) = s.boxes(&parts)?.into_iter().max_by(|a, b| area(a).total_cmp(&area(b))) {
-            let at = s.to_world(id, centre)?;
-            let mut boxes = Vec::new();
-            for (id, centre, size) in s.boxes(&parts)? {
-                boxes.extend(Solid::new(&mut s, id, centre, size)?);
+        let mut c = Cursor::new(&raw);
+        c.take(32)?;
+        ptrs(&mut c)?;
+        ptrs(&mut c)?;
+        ptrs(&mut c)?;
+        // Boxes that belong to the room but are left out when the ghost picks a place.
+        let skipped: Vec<i64> = ptrs(&mut c)?.into_iter().map(|p| p.1).collect();
+        let mut work = Work { label, at: [0.0; 3], boxes: Vec::new(), areas: Vec::new() };
+        let ids: Vec<i64> = parts[1..].iter().copied().filter(|id| s.file.find(*id).is_some_and(|o| o.class_id == BOX_COLLIDER)).collect();
+        for (id, (transform, centre, size)) in ids.into_iter().zip(s.boxes(&parts)?) {
+            let Some(b) = Solid::new(&mut s, transform, centre, size)? else { continue };
+            if !skipped.contains(&id) {
+                let [a, b, _, d] = b.corners;
+                work.areas.push([a, [b[0] - a[0], b[1] - a[1]], [d[0] - a[0], d[1] - a[1]]]);
             }
-            if !boxes.is_empty() {
-                let (g, sides) = grid(&boxes, &solids);
-                let level = |d: &&V3| (d[1] - boxes[0].centre[1]).abs() < boxes[0].half[1] + 1.0;
-                let doors: Vec<place::P> = doors.iter().filter(level).map(|d| [d[0], d[2]]).collect();
-                rooms.push((at, Room { label: label.clone(), centre: [at[0], at[2]], picks: place::solve(&g, &sides, &doors), outline: boxes.iter().map(|b| b.corners).collect() }));
-            }
-            shared.push(Spot { kind: Kind::Room, at, label });
+            work.boxes.push(b);
         }
+        if work.boxes.is_empty() {
+            continue;
+        }
+        if work.areas.is_empty() {
+            work.areas = work.boxes.iter().map(|b| b.corners).map(|[a, b, _, d]| [a, [b[0] - a[0], b[1] - a[1]], [d[0] - a[0], d[1] - a[1]]]).collect();
+        }
+        // The largest box is the room itself, others are corners or side rooms.
+        if let Some(b) = work.boxes.iter().max_by(|a, b| (a.half[0] * a.half[2]).total_cmp(&(b.half[0] * b.half[2]))) {
+            work.at = b.centre;
+        }
+        works.push(work);
+    }
+    // Every room is independent, so all processor cores can help.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get()) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(work) = works.get(i) else { return };
+                let rooms = furnish(work, i, &works, &solids, &doors);
+                done.lock().unwrap_or_else(|e| e.into_inner()).extend(rooms.into_iter().map(|r| (i, r)));
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+    done.sort_by_key(|(i, r)| (*i, r.part.0));
+    let mut rooms = Vec::new();
+    for (i, room) in done {
+        let at = [room.centre[0], works[i].at[1], room.centre[1]];
+        shared.push(Spot { kind: Kind::Room, at, label: room.label.clone() });
+        rooms.push((at, room));
     }
     let heights = Heights::read(&mut s)?;
 
