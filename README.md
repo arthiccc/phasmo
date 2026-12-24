@@ -1,4 +1,4 @@
-<img src="assets/icon.png" width="96" alt="phasmo logo, a ghost made of laser dots">
+<img src="assets/logo.svg" width="128" alt="phasmo logo, a ghost drawn with a marker">
 
 # phasmo
 

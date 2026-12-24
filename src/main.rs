@@ -37,9 +37,9 @@ fn main() -> eframe::Result {
     eframe::run_native("phasmo", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
 }
 
-/// The logo for the title bar and the taskbar.
+/// The logo for the title bar and the taskbar. The simple version, since it is shown small.
 fn icon() -> eframe::egui::IconData {
-    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default()
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/window.png")).unwrap_or_default()
 }
 
 /// Tries every map and prints what it found, to see what a game update broke.

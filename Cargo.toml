@@ -1,6 +1,6 @@
 [package]
 name = "phasmo"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2021"
 description = "Offline Phasmophobia companion that reads your own game files"
 
