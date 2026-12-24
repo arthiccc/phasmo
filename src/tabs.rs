@@ -196,6 +196,23 @@ impl MapTab {
         (self.zoom, self.shift) = (1.0, Vec2::ZERO);
     }
 
+    /// Steps through the things to place.
+    pub fn spot(&mut self, by: isize) {
+        let at = SPOTS.iter().position(|s| s.0 == self.help).unwrap_or(0) as isize;
+        self.help = SPOTS[(at + by).rem_euclid(SPOTS.len() as isize) as usize].0;
+    }
+
+    /// Tier 1, 2, 3 and for D.O.T.S also 3 on the floor.
+    pub fn tier(&mut self, by: isize) {
+        let dots = self.help == Help::Dots;
+        let at = self.tier as isize + isize::from(dots && self.tier == 2 && self.flat);
+        let to = (at + by).clamp(0, if dots { 3 } else { 2 });
+        if dots {
+            self.flat = to == 3;
+        }
+        self.tier = to.min(2) as usize;
+    }
+
     pub fn show(&mut self, ui: &mut Ui, g: &Game, map: &Map) {
         let Some(number) = map.level else {
             ui.colored_label(RED, "This map's level file was not found.");
@@ -733,5 +750,21 @@ mod tests {
     fn random_stays_in_range() {
         assert!((0..200).all(|_| random(3) < 3));
         assert_eq!(random(1), 0);
+    }
+
+    #[test]
+    fn stepping_through_tiers() {
+        let mut m = MapTab::default();
+        m.spot(1);
+        assert!(m.help == Help::Dots && m.tier == 2 && !m.flat);
+        m.tier(1);
+        m.tier(1);
+        assert!(m.tier == 2 && m.flat);
+        m.tier(-1);
+        assert!(m.tier == 2 && !m.flat);
+        m.tier(-5);
+        assert!(m.tier == 0);
+        m.spot(-2);
+        assert!(m.help == Help::Crucifix);
     }
 }

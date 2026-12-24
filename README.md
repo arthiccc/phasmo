@@ -36,30 +36,33 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 
 ## shortcuts
 
-the first group works while the game has focus, so u never have to alt-tab. press `H` in the app for the list.
+everything is under ur left hand on WASD. the first group works while the game has focus, so u never have to alt-tab. press `Esc` in the app for the list.
 
 | anywhere, also in game | |
 |---|---|
-| `Ctrl+Alt+1` to `7` | evidence: found, no, clear |
-| `F5` | setup start |
-| `F6` | smudged |
-| `F7` / `F11` | hunt / cursed hunt start |
-| `F8` | hunt end |
-| `F9` | tap a footstep |
-| `F10` | reset all |
+| `F1` / `Ctrl+F1` | hunt / cursed hunt start |
+| `F2` | hunt end |
+| `F3` | smudged |
+| `F4` | tap a footstep |
+| `Ctrl+F2` | setup start |
+| `Ctrl+F3` | reset all |
+| `Ctrl+Alt` + `1` `2` `3` `Q` `E` `Z` `` ` `` | evidence: found, no, clear |
+
+the F keys also work while u hold shift to run. they dont clash w/ the game's default keys, but other programs dont get them while the app is open.
 
 | in the app | |
 |---|---|
-| `1` to `7` | evidence: found, no, clear |
-| `Shift+1` to `7` | evidence: no |
-| `Up` `Down` or `K` `J` | pick a ghost |
-| `X` or right click | rule it out |
-| `/` | search names + abilities, enter picks the first |
-| `Z` | undo, even after a reset (evidence, not timers) |
-| `G` `M` `P` `R` `T` | ghosts, map, media money, random, team guide |
-| `[` `]` | previous / next map |
-| `-` `=` | easier / harder difficulty |
-| `Page Up` `Page Down` | floors on the map |
+| `1` `2` `3` `Q` `E` `Z` `` ` `` | evidence: found, no, clear |
+| `Shift` + the same | evidence: no |
+| `Tab` / `Shift+Tab` | next / previous tab |
+| `W` `S` | pick a ghost, or change floor on the map |
+| `D` or right click | rule the ghost out |
+| `A` | undo, even after a reset (evidence, not timers) |
+| `A` `D` on the map | what to place |
+| `Shift+A` `Shift+D` on the map | tier, then d.o.t.s 3 on the floor |
+| `Ctrl+A` `Ctrl+D` | previous / next map |
+| `Ctrl+S` `Ctrl+W` | easier / harder difficulty |
+| `X` | search names + abilities, enter picks the first |
 | `C` | small window on top |
 | `Ctrl +` `Ctrl -` | bigger / smaller text |
 

@@ -44,54 +44,73 @@ enum Tab {
     Guide,
 }
 
-const KEYS: [(Action, Code, &str); 7] = [
-    (Action::Start, Code::F5, "F5"),
-    (Action::Smudge, Code::F6, "F6"),
-    (Action::Hunt, Code::F7, "F7"),
-    (Action::Cooldown, Code::F8, "F8"),
-    (Action::Tap, Code::F9, "F9"),
-    (Action::Reset, Code::F10, "F10"),
-    (Action::CursedHunt, Code::F11, "F11"),
+/// Everything is in reach of a left hand on WASD. These work while the game has focus, so they avoid what the game
+/// itself uses by default: WASD, Q E F G T C X V B J H, 1 to 4, Shift and Space.
+const KEYS: [(Action, bool, Code, &str); 7] = [
+    (Action::Hunt, false, Code::F1, "F1"),
+    (Action::Cooldown, false, Code::F2, "F2"),
+    (Action::Smudge, false, Code::F3, "F3"),
+    (Action::Tap, false, Code::F4, "F4"),
+    (Action::CursedHunt, true, Code::F1, "Ctrl+F1"),
+    (Action::Start, true, Code::F2, "Ctrl+F2"),
+    (Action::Reset, true, Code::F3, "Ctrl+F3"),
 ];
 
-/// With Ctrl+Alt these mark evidence while the game has focus.
-const EVIDENCE_KEYS: [Code; 7] = [Code::Digit1, Code::Digit2, Code::Digit3, Code::Digit4, Code::Digit5, Code::Digit6, Code::Digit7];
+/// One key for each evidence, in this window. With Ctrl+Alt also in the game. Q, E and the numbers only touch the
+/// inventory there. X would open the game's text box, so it is not used.
+const EVIDENCE_KEYS: [(Code, Key, &str); 7] = [
+    (Code::Digit1, Key::Num1, "1"), (Code::Digit2, Key::Num2, "2"), (Code::Digit3, Key::Num3, "3"), (Code::KeyQ, Key::Q, "Q"),
+    (Code::KeyE, Key::E, "E"), (Code::KeyZ, Key::Z, "Z"), (Code::Backquote, Key::Backtick, "`"),
+];
 
-fn evidence_key(i: usize) -> HotKey {
-    HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), EVIDENCE_KEYS[i])
+enum Pressed {
+    Do(Action),
+    Evidence(usize),
 }
 
-const TABS: [(Tab, &str, &str); 5] =
-    [(Tab::Ghosts, "Ghosts", "G"), (Tab::Map, "Map", "M"), (Tab::Media, "Media money", "P"), (Tab::Roll, "Random", "R"), (Tab::Guide, "Team guide", "T")];
+/// All keys that work in the game. Without Ctrl they also work while Shift is held to run.
+fn hotkeys() -> Vec<(HotKey, Pressed)> {
+    let mut out = Vec::new();
+    for (action, ctrl, code, _) in KEYS {
+        if ctrl {
+            out.push((HotKey::new(Some(Modifiers::CONTROL), code), Pressed::Do(action)));
+        } else {
+            out.push((HotKey::new(None, code), Pressed::Do(action)));
+            out.push((HotKey::new(Some(Modifiers::SHIFT), code), Pressed::Do(action)));
+        }
+    }
+    for (i, k) in EVIDENCE_KEYS.iter().enumerate() {
+        out.push((HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), k.0), Pressed::Evidence(i)));
+    }
+    out
+}
 
-const HELP: [(&str, &[(&str, &str)]); 3] = [
+const TABS: [(Tab, &str); 5] = [(Tab::Ghosts, "Ghosts"), (Tab::Map, "Map"), (Tab::Media, "Media money"), (Tab::Roll, "Random"), (Tab::Guide, "Team guide")];
+
+const HELP: [(&str, &[(&str, &str)]); 4] = [
     ("Anywhere, also while you play", &[
-        ("Ctrl+Alt+1 to 7", "evidence: found, no, clear"),
-        ("F5", "setup start"),
-        ("F6", "smudged"),
-        ("F7 / F11", "hunt / cursed hunt start"),
-        ("F8", "hunt end"),
-        ("F9", "tap a footstep"),
-        ("F10", "reset all"),
+        ("F1 / Ctrl+F1", "hunt / cursed hunt start"),
+        ("F2", "hunt end"),
+        ("F3", "smudged"),
+        ("F4", "tap a footstep"),
+        ("Ctrl+F2", "setup start"),
+        ("Ctrl+F3", "reset all"),
+        ("Ctrl+Alt + 1 2 3 Q E Z `", "evidence: found, no, clear"),
     ]),
-    ("Evidence and ghosts", &[
-        ("1 to 7", "evidence: found, no, clear"),
-        ("Shift+1 to 7", "evidence: no"),
-        ("Up / Down or K / J", "pick a ghost"),
-        ("X", "rule out the picked ghost"),
-        ("/", "search names and abilities"),
-        ("Z", "undo, also after a reset"),
-    ]),
-    ("Window", &[
-        ("G  M  P  R  T", "ghosts, map, media money, random, guide"),
-        ("[  ]", "previous / next map"),
-        ("-  =", "easier / harder difficulty"),
-        ("Page Up / Page Down", "floors on the map"),
+    ("In this window", &[
+        ("1 2 3 Q E Z `", "evidence, in the order of the list"),
+        ("Shift + the same", "evidence: no"),
+        ("Tab / Shift+Tab", "next / previous tab"),
+        ("Ctrl+A / Ctrl+D", "previous / next map"),
+        ("Ctrl+S / Ctrl+W", "easier / harder difficulty"),
+        ("A", "undo, also after a reset"),
+        ("X", "search names and abilities"),
         ("C", "small window on top"),
+        ("Esc", "clear the search, open or close this"),
         ("Ctrl + / Ctrl -", "bigger / smaller text"),
-        ("Esc", "clear the search, close this"),
-        ("H", "this list"),
     ]),
+    ("Ghosts tab", &[("W / S", "pick a ghost"), ("D", "rule out the picked ghost")]),
+    ("Map tab", &[("W / S", "floor up / down"), ("A / D", "what to place"), ("Shift+A / Shift+D", "tier, then on the floor")]),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -147,7 +166,7 @@ fn hunt_text(ghost: i32) -> String {
 }
 
 fn key(action: Action) -> &'static str {
-    KEYS.iter().find(|k| k.0 == action).map_or("", |k| k.2)
+    KEYS.iter().find(|k| k.0 == action).map_or("", |k| k.3)
 }
 
 pub struct App {
@@ -169,6 +188,8 @@ pub struct App {
     focus_search: bool,
     sort: Sort,
     help: bool,
+    /// Tabs to move by, from the Tab key.
+    turn_tab: isize,
     undo: Vec<Snapshot>,
     /// The state undo compares against, one per frame.
     last: Snapshot,
@@ -214,9 +235,7 @@ impl App {
         let manager = GlobalHotKeyManager::new().ok();
         let hotkeys_ok = manager.as_ref().is_some_and(|m| {
             // Both are tried in full, so one taken key does not disable the rest.
-            let plain = KEYS.iter().filter(|k| m.register(HotKey::new(None, k.1)).is_err()).count();
-            let evidence = (0..7).filter(|i| m.register(evidence_key(*i)).is_err()).count();
-            plain + evidence == 0
+            hotkeys().iter().filter(|k| m.register(k.0).is_err()).count() == 0
         });
         // Wake the window up even while the game has focus.
         let ctx = cc.egui_ctx.clone();
@@ -243,6 +262,7 @@ impl App {
             focus_search: false,
             sort: Sort::Name,
             help: false,
+            turn_tab: 0,
             undo: Vec::new(),
             last: Snapshot { marks: Default::default(), excluded: Vec::new(), hunt_sanity: None },
             ghost_name: String::new(),
@@ -310,11 +330,10 @@ impl App {
         let pressed: Vec<_> = HOTKEYS.with(|h| h.borrow().as_ref().map(|r| r.try_iter().collect()).unwrap_or_default());
         for e in pressed {
             if e.state == HotKeyState::Pressed {
-                if let Some(k) = KEYS.iter().find(|k| HotKey::new(None, k.1).id() == e.id) {
-                    self.act(k.0);
-                }
-                if let Some(i) = (0..7).find(|i| evidence_key(*i).id() == e.id) {
-                    self.marks[i] = next_mark(self.marks[i]);
+                match hotkeys().into_iter().find(|k| k.0.id() == e.id).map(|k| k.1) {
+                    Some(Pressed::Do(a)) => self.act(a),
+                    Some(Pressed::Evidence(i)) => self.marks[i] = next_mark(self.marks[i]),
+                    None => {}
                 }
             }
         }
@@ -389,59 +408,74 @@ impl App {
 
     /// Keys that only work while this window has focus.
     fn shortcuts(&mut self, ctx: &egui::Context, g: &Game) {
+        let typing = ctx.text_edit_focused();
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.help = false;
+            // The box lets go of the focus by itself.
+            if self.search.is_empty() && !typing {
+                self.help = !self.help;
+            }
             self.search.clear();
         }
-        if ctx.text_edit_focused() {
+        let by = std::mem::take(&mut self.turn_tab);
+        if typing {
             return;
         }
+        if by != 0 {
+            let at = TABS.iter().position(|t| t.0 == self.tab).unwrap_or(0) as isize;
+            self.tab = TABS[(at + by).rem_euclid(TABS.len() as isize) as usize].0;
+        }
+        let on_map = self.tab == Tab::Map && !self.compact;
         let events = ctx.input(|i| i.events.clone());
         for e in events {
-            let egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } = e else { continue };
-            if modifiers.command && key == Key::Z {
-                self.undo();
-            }
-            if modifiers.command || modifiers.ctrl || modifiers.alt {
-                continue;
-            }
-            let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
+            let egui::Event::Key { key, physical_key, pressed: true, modifiers, repeat, .. } = e else { continue };
             // Shift+1 types "!", so the physical key decides.
-            if let Some(i) = digits.iter().position(|d| *d == physical_key.unwrap_or(key) || *d == key) {
-                self.marks[i] = match (modifiers.shift, self.marks[i]) {
-                    (true, Mark::RuledOut) => Mark::Unknown,
-                    (true, _) => Mark::RuledOut,
-                    (false, m) => next_mark(m),
-                };
+            let key = physical_key.unwrap_or(key);
+            // With Alt these are the keys for in the game.
+            if modifiers.alt {
                 continue;
             }
-            let maps = g.maps.len();
+            if modifiers.ctrl || modifiers.command {
+                let maps = g.maps.len();
+                match key {
+                    Key::A => self.map = (self.map + maps - 1) % maps,
+                    Key::D => self.map = (self.map + 1) % maps,
+                    Key::S => self.difficulty = self.difficulty.saturating_sub(1),
+                    Key::W => self.difficulty = (self.difficulty + 1).min(g.difficulties.len() - 1),
+                    Key::Z => self.undo(),
+                    _ => {}
+                }
+                continue;
+            }
+            if let Some(i) = EVIDENCE_KEYS.iter().position(|k| k.1 == key) {
+                if !repeat {
+                    self.marks[i] = match (modifiers.shift, self.marks[i]) {
+                        (true, Mark::RuledOut) => Mark::Unknown,
+                        (true, _) => Mark::RuledOut,
+                        (false, m) => next_mark(m),
+                    };
+                }
+                continue;
+            }
             match key {
-                Key::ArrowDown | Key::J => self.pick(g, 1),
-                Key::ArrowUp | Key::K => self.pick(g, -1),
-                Key::X if self.tab == Tab::Ghosts => {
+                Key::W | Key::ArrowUp if on_map => self.map_tab.floor(1),
+                Key::S | Key::ArrowDown if on_map => self.map_tab.floor(-1),
+                Key::A | Key::D if on_map => {
+                    let by = if key == Key::D { 1 } else { -1 };
+                    if modifiers.shift { self.map_tab.tier(by) } else { self.map_tab.spot(by) }
+                }
+                Key::W | Key::ArrowUp => self.pick(g, -1),
+                Key::S | Key::ArrowDown => self.pick(g, 1),
+                Key::D if self.tab == Tab::Ghosts && !self.compact => {
                     if let Some(id) = self.selected {
                         self.rule_out(g, id);
                     }
                 }
-                Key::Z => self.undo(),
-                Key::Slash => {
+                Key::A => self.undo(),
+                Key::X => {
                     self.tab = Tab::Ghosts;
                     self.focus_search = true;
                 }
-                Key::G => self.tab = Tab::Ghosts,
-                Key::M => self.tab = Tab::Map,
-                Key::P => self.tab = Tab::Media,
-                Key::R => self.tab = Tab::Roll,
-                Key::T => self.tab = Tab::Guide,
-                Key::OpenBracket => self.map = (self.map + maps - 1) % maps,
-                Key::CloseBracket => self.map = (self.map + 1) % maps,
-                Key::Minus => self.difficulty = self.difficulty.saturating_sub(1),
-                Key::Equals | Key::Plus => self.difficulty = (self.difficulty + 1).min(g.difficulties.len() - 1),
-                Key::PageUp => self.map_tab.floor(1),
-                Key::PageDown => self.map_tab.floor(-1),
-                Key::C => self.set_compact(ctx, !self.compact),
-                Key::H | Key::F1 => self.help = !self.help,
+                Key::C if !repeat => self.set_compact(ctx, !self.compact),
                 _ => {}
             }
         }
@@ -553,7 +587,7 @@ impl App {
             let open = self.marks[i] != Mark::Unknown || left > 0;
             let mark = &mut self.marks[i];
             ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| {
-                ui.label(RichText::new((i + 1).to_string()).monospace().weak());
+                ui.label(RichText::new(EVIDENCE_KEYS[i].2).monospace().weak());
                 if ui.selectable_label(*mark == Mark::Found, RichText::new("found").color(GREEN)).clicked() {
                     *mark = if *mark == Mark::Found { Mark::Unknown } else { Mark::Found };
                 }
@@ -686,7 +720,7 @@ impl App {
         let left = self.remaining(g).len();
         ui.horizontal_wrapped(|ui| {
             ui.heading(format!("{left} of {} ghosts possible", g.ghosts.len()));
-            let box_ = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("search  ( / )").desired_width(150.0));
+            let box_ = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("search  (X)").desired_width(150.0));
             if std::mem::take(&mut self.focus_search) {
                 box_.request_focus();
             }
@@ -694,7 +728,7 @@ impl App {
             if box_.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.selected = self.listed(g).first().map(|x| x.id);
             }
-            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo (Z)")).clicked() {
+            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo (A)")).clicked() {
                 self.undo();
             }
         });
@@ -793,7 +827,7 @@ impl App {
                 if touch.secondary_clicked() {
                     out = Some(x.id);
                 }
-                if on && ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::J) || i.key_pressed(Key::K)) {
+                if on && ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::W) || i.key_pressed(Key::S)) {
                     touch.scroll_to_me(None);
                 }
                 touch.on_hover_text(*rules::abilities(x.id).first().unwrap_or(&""));
@@ -812,7 +846,7 @@ impl App {
         let (s, h) = (rules::speed(x.id), rules::hunt(x.id));
         ui.horizontal(|ui| {
             ui.label(RichText::new(&x.name).strong().size(24.0));
-            if ui.button("Rule out (X)").clicked() {
+            if ui.button("Rule out (D)").clicked() {
                 self.rule_out(g, x.id);
             }
         });
@@ -902,7 +936,7 @@ impl App {
             if ui.checkbox(&mut on, "Small window on top (C)").changed() {
                 self.set_compact(ui.ctx(), on);
             }
-            if ui.button("Shortcuts (H)").clicked() {
+            if ui.button("Shortcuts (Esc)").clicked() {
                 self.help = !self.help;
             }
             if !self.hotkeys_ok {
@@ -926,6 +960,22 @@ thread_local! {
 }
 
 impl eframe::App for App {
+    /// Tab switches the tabs here, so it is taken before the window uses it to walk through the buttons.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if ctx.text_edit_focused() {
+            return;
+        }
+        raw.events.retain(|e| match e {
+            egui::Event::Key { key: Key::Tab, pressed, modifiers, .. } if !modifiers.ctrl && !modifiers.alt => {
+                if *pressed {
+                    self.turn_tab += if modifiers.shift { -1 } else { 1 };
+                }
+                false
+            }
+            _ => true,
+        });
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("dir", self.dir.clone());
         storage.set_string("difficulty", self.difficulty.to_string());
@@ -977,8 +1027,8 @@ impl eframe::App for App {
             });
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (tab, name, key) in TABS {
-                        ui.selectable_value(&mut self.tab, tab, RichText::new(name).size(15.0)).on_hover_text(format!("Press {key}"));
+                    for (tab, name) in TABS {
+                        ui.selectable_value(&mut self.tab, tab, RichText::new(name).size(15.0)).on_hover_text("Tab / Shift+Tab");
                     }
                 });
                 ui.separator();
@@ -999,5 +1049,19 @@ impl eframe::App for App {
         self.help_window(ui.ctx());
         self.track(ui.input(|i| i.pointer.any_down()));
         self.state = State::Ready(g);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkeys_do_not_clash() {
+        let mut ids: Vec<u32> = hotkeys().iter().map(|k| k.0.id()).collect();
+        assert_eq!(ids.len(), 18);
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 18);
     }
 }
