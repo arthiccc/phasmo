@@ -16,13 +16,13 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 
 ![all 30 ghosts in a list, the picked one explained on the right](docs/ghosts.png)
 
-- **ghosts:** mark evidence and the list shrinks, also on difficulties that hide some. the small number next to each evidence = ghosts left if u find it
+- **ghosts:** click an evidence (or press its key) and the list shrinks, also on difficulties that hide some. right click or the cross = its not that one. the small number = ghosts left if u find it
 - **one page per ghost:** speed, hunt sanity, what gives it away, smudge + cooldown times, and what the other ghosts still in the race would show instead
 - **hunt sanity:** it hunted at 65%? everything that can't is gone
 - **maps:** the game's own maps, floor by floor, w/ every possible breaker + cursed item spot, hiding spots, closets, keys, sinks, light switches, room names. restricted contracts too
 - **where to put stuff:** the best D.O.T.S, tripod, book + crucifix spot for every room + hallway. it plays out how the ghost walks, w/ the game's own movement rules, real walls, furniture and item ranges, and shows how often each spot catches it. D.O.T.S on walls or on the floor, plus one spot that covers two rooms when there is one
 - **ranges to scale:** put any item's range under ur mouse on the map
-- **timers:** setup, smudge, hunt, cursed hunt, cooldown, for ur difficulty and map. they beep, u can mute it
+- **timers:** setup, smudge, hunt, cursed hunt, cooldown, for ur difficulty and map. click one to start it, right click to clear it. they beep, u can mute it
 - **footsteps:** tap along to get the m/s, or play steps at any speed to compare. calibrate it once first
 - **media money:** what each photo, video and sound pays by tier
 - **random:** picks a map or items for u

@@ -246,10 +246,52 @@ fn fallback_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// A little more light on the text and more room around things than egui has by default.
+fn style(s: &mut egui::Style) {
+    s.spacing.button_padding = Vec2::new(9.0, 4.0);
+    s.spacing.item_spacing = Vec2::new(8.0, 5.0);
+    s.spacing.interact_size.y = 22.0;
+    let v = &mut s.visuals;
+    v.panel_fill = Color32::from_gray(24);
+    v.faint_bg_color = Color32::from_gray(31);
+    v.weak_text_color = Some(Color32::from_gray(150));
+    v.widgets.noninteractive.fg_stroke.color = Color32::from_gray(200);
+    v.widgets.inactive.fg_stroke.color = Color32::from_gray(215);
+    v.widgets.noninteractive.bg_stroke.color = Color32::from_gray(52);
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = 5.into();
+    }
+}
+
+/// A tick or a cross, drawn because not every font has them.
+fn sign(p: &egui::Painter, c: egui::Pos2, yes: bool, colour: Color32) {
+    let line = egui::Stroke::new(2.0, colour);
+    let go = |a: (f32, f32), b: (f32, f32)| {
+        p.line_segment([c + Vec2::new(a.0, a.1), c + Vec2::new(b.0, b.1)], line);
+    };
+    if yes {
+        go((-5.0, 0.0), (-1.5, 4.0));
+        go((-1.5, 4.0), (5.5, -4.5));
+    } else {
+        go((-4.0, -4.0), (4.0, 4.0));
+        go((-4.0, 4.0), (4.0, -4.0));
+    }
+}
+
+/// A key as it looks on a keyboard. Returns its width.
+fn keycap(p: &egui::Painter, left: egui::Pos2, text: &str) -> f32 {
+    let g = p.layout_no_wrap(text.to_owned(), FontId::proportional(11.0), Color32::from_gray(165));
+    let area = egui::Rect::from_min_size(left - Vec2::new(0.0, 8.5), Vec2::new((g.size().x + 9.0).max(18.0), 17.0));
+    p.rect(area, 3.0, Color32::from_gray(38), egui::Stroke::new(1.0, Color32::from_gray(66)), egui::StrokeKind::Inside);
+    p.galley(area.center() - g.size() / 2.0, g, Color32::WHITE);
+    area.width()
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Self {
         fallback_font(&cc.egui_ctx);
         cc.egui_ctx.set_theme(egui::Theme::Dark);
+        cc.egui_ctx.all_styles_mut(style);
         let get = |k| cc.storage.and_then(|s| s.get_string(k));
         let dir = std::env::args().nth(1).or_else(|| get("dir")).unwrap_or_else(|| DEFAULT_DIR.into());
         let manager = GlobalHotKeyManager::new().ok();
@@ -564,45 +606,72 @@ impl App {
         }
     }
 
+    /// One row for each timer. A click starts it, a right click clears it.
     fn timers(&mut self, ui: &mut Ui, g: &Game) {
-        ui.horizontal_wrapped(|ui| {
-            for (a, name) in [
-                (Action::Start, "Setup start"), (Action::Smudge, "Smudged"), (Action::Hunt, "Hunt start"),
-                (Action::CursedHunt, "Cursed hunt"), (Action::Cooldown, "Hunt end"),
-            ] {
-                if ui.button(format!("{name} ({})", key(a))).clicked() {
-                    self.act(a);
-                }
-            }
-        });
-        for (label, started, steps) in self.timer_steps(g) {
-            ui.horizontal(|ui| {
-                ui.add_sized([70.0, 24.0], egui::Label::new(label));
-                let Some(t) = started.map(|t| t.elapsed().as_secs_f32()) else {
-                    ui.label(RichText::new("--").monospace().size(20.0).weak());
-                    return;
-                };
-                // Count down to the next step, then up once all have passed.
-                match steps.iter().find(|s| t < s.0) {
-                    Some((end, what)) => {
-                        ui.label(RichText::new(format!("{:5.1}", end - t)).monospace().size(20.0).color(AMBER));
-                        ui.label(*what);
-                    }
-                    None => {
-                        ui.label(RichText::new(format!("{t:5.0}")).monospace().size(20.0).color(GREEN));
-                        ui.label("since start, all passed");
-                    }
-                }
-            });
-        }
         let d = &g.difficulties[self.difficulty];
         let size = g.maps[self.map].size;
-        ui.weak(format!("{:.0} s hunt on {} map, {} s grace. Cursed hunts last {:.0} s longer and have no grace.",
-            rules::hunt_length(size, d.hunt_length), ["a small", "a medium", "a large"][size.clamp(0, 2) as usize], d.grace, rules::CURSED_EXTRA));
-        ui.checkbox(&mut self.muted, "Mute the timer beeps");
+        let hunt = format!("{:.0} s hunt on {} map, {} s grace. A cursed hunt lasts {:.0} s longer and has no grace.",
+            rules::hunt_length(size, d.hunt_length), ["a small", "a medium", "a large"][size.clamp(0, 2) as usize], d.grace, rules::CURSED_EXTRA);
+        let names = [
+            (Action::Start, "Setup", "Click when the setup phase starts"), (Action::Smudge, "Smudge", "Click when you burn incense at the ghost"),
+            (Action::Hunt, "Hunt", hunt.as_str()), (Action::Cooldown, "Hunt over", "Click when a hunt ends, to see when the next can start"),
+        ];
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for ((action, name, about), (_, started, steps)) in names.into_iter().zip(self.timer_steps(g)) {
+            let time = started.map(|t| t.elapsed().as_secs_f32());
+            let next = time.and_then(|t| steps.iter().find(|s| t < s.0));
+            let (area, touch) = ui.allocate_exact_size(Vec2::new(ui.available_width(), if time.is_some() { 42.0 } else { 28.0 }), egui::Sense::click());
+            let v = ui.visuals();
+            let fill = if touch.hovered() { v.widgets.hovered.weak_bg_fill } else { v.widgets.inactive.weak_bg_fill };
+            let (plain, strong) = (v.text_color(), v.strong_text_color());
+            let paint = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+            paint.rect_filled(area, 5.0, fill);
+            if let (Some(t), Some(s)) = (time, next) {
+                // Runs empty towards the next step.
+                let from = steps.iter().rev().find(|x| x.0 <= t).map_or(0.0, |x| x.0);
+                let part = ((s.0 - t) / (s.0 - from)).clamp(0.0, 1.0);
+                paint.rect_filled(egui::Rect::from_min_size(area.min, Vec2::new(area.width() * part, area.height())), 5.0, AMBER.gamma_multiply(0.16));
+            }
+            let y = area.min.y + 14.0;
+            let cap = keycap(&paint, egui::pos2(area.min.x + 7.0, y), key(action));
+            paint.text(egui::pos2(area.min.x + 15.0 + cap, y), Align2::LEFT_CENTER, name, FontId::proportional(14.0), strong);
+            let right = egui::pos2(area.max.x - 9.0, y);
+            if let Some(t) = time {
+                let (text, colour, what) = match next {
+                    Some(s) => (format!("{:.1}", s.0 - t), AMBER, s.1),
+                    None => (format!("{t:.0}"), GREEN, "since start, all passed"),
+                };
+                paint.text(right + Vec2::new(0.0, 1.0), Align2::RIGHT_CENTER, text, FontId::monospace(19.0), colour);
+                paint.text(egui::pos2(area.min.x + 9.0, area.max.y - 10.0), Align2::LEFT_CENTER, what, FontId::proportional(12.0), plain);
+            }
+            // Cursed hunts share the row, as only one hunt can run.
+            let mut cursed = false;
+            if action == Action::Hunt && time.is_none() {
+                let g = paint.layout_no_wrap("cursed".into(), FontId::proportional(12.0), plain);
+                let b = egui::Rect::from_center_size(right - Vec2::new(g.size().x / 2.0 + 2.0, 0.0), g.size() + Vec2::new(14.0, 6.0));
+                let hit = ui.interact(b, ui.scope_id().with("cursed"), egui::Sense::click()).on_hover_text(format!("Starts a cursed hunt ({})", key(Action::CursedHunt)));
+                paint.rect_filled(b, 4.0, if hit.hovered() { Color32::from_gray(80) } else { Color32::from_gray(66) });
+                paint.galley(b.center() - g.size() / 2.0, g, Color32::WHITE);
+                cursed = hit.clicked();
+            }
+            if cursed {
+                self.act(Action::CursedHunt);
+            } else if touch.clicked() {
+                self.act(action);
+            } else if touch.secondary_clicked() {
+                *match action {
+                    Action::Start => &mut self.start,
+                    Action::Smudge => &mut self.smudge,
+                    Action::Hunt => &mut self.hunt,
+                    _ => &mut self.cooldown,
+                } = None;
+            }
+            touch.on_hover_text(if time.is_some() { format!("{about}. Click to start again, right click to clear") } else { about.to_owned() });
+        }
     }
 
     fn evidence(&mut self, ui: &mut Ui, g: &Game) {
+        ui.spacing_mut().item_spacing.y = 4.0;
         for e in Evidence::ALL {
             let i = e as usize - 1;
             // How many ghosts would be left if this turned up too.
@@ -611,26 +680,50 @@ impl App {
                 marks[i] = Mark::Found;
                 self.fitting(g, &marks).len()
             };
-            let open = self.marks[i] != Mark::Unknown || left > 0;
-            let mark = &mut self.marks[i];
-            ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| {
-                ui.label(RichText::new(EVIDENCE_KEYS[i].2).monospace().weak());
-                if ui.selectable_label(*mark == Mark::Found, RichText::new("found").color(GREEN)).clicked() {
-                    *mark = if *mark == Mark::Found { Mark::Unknown } else { Mark::Found };
+            let mark = self.marks[i];
+            let open = mark != Mark::Unknown || left > 0;
+            let (area, touch) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), egui::Sense::click());
+            let (_, ink) = chip(e);
+            let paint = ui.painter();
+            let fill = match mark {
+                Mark::Found => GREEN.gamma_multiply(0.22),
+                Mark::RuledOut => RED.gamma_multiply(0.13),
+                Mark::Unknown if touch.hovered() && open => ui.visuals().widgets.hovered.weak_bg_fill,
+                Mark::Unknown => ui.visuals().widgets.inactive.weak_bg_fill,
+            };
+            paint.rect_filled(area, 5.0, if open { fill } else { Color32::TRANSPARENT });
+            let y = area.center().y;
+            let cap = keycap(paint, egui::pos2(area.min.x + 7.0, y), EVIDENCE_KEYS[i].2);
+            let colour = match mark {
+                _ if !open => Color32::from_gray(95),
+                Mark::RuledOut => Color32::from_gray(140),
+                _ => ink,
+            };
+            let name = paint.text(egui::pos2(area.min.x + 15.0 + cap, y), Align2::LEFT_CENTER, e.name(), FontId::proportional(14.5), colour);
+            if mark == Mark::RuledOut {
+                paint.line_segment([egui::pos2(name.min.x, y + 1.0), egui::pos2(name.max.x, y + 1.0)], egui::Stroke::new(1.0, colour));
+            }
+            let button = |x: f32| egui::Rect::from_center_size(egui::pos2(x, y), Vec2::new(28.0, 22.0));
+            let (yes, no) = (button(area.max.x - 48.0), button(area.max.x - 17.0));
+            let hit = |area, name: &str, tip: &str| ui.interact(area, ui.scope_id().with((name, i)), egui::Sense::click()).on_hover_text(tip);
+            let (found, gone) = (hit(yes, "yes", "Found"), hit(no, "no", "Not this one"));
+            for (area, hit, is, on, c) in [(yes, &found, true, mark == Mark::Found, GREEN), (no, &gone, false, mark == Mark::RuledOut, RED)] {
+                if on || (hit.hovered() && open) {
+                    paint.rect_filled(area, 4.0, if on { c } else { Color32::from_gray(75) });
                 }
-                if ui.selectable_label(*mark == Mark::RuledOut, RichText::new("no").color(RED)).clicked() {
-                    *mark = if *mark == Mark::RuledOut { Mark::Unknown } else { Mark::RuledOut };
+                sign(paint, area.center(), is, if on { Color32::BLACK } else if open { c } else { Color32::from_gray(70) });
+            }
+            if mark == Mark::Unknown {
+                paint.text(egui::pos2(yes.min.x - 8.0, y), Align2::RIGHT_CENTER, left.to_string(), FontId::proportional(13.0), Color32::from_gray(150));
+            }
+            if open {
+                // Anywhere on the row means found. A right click or the cross means no.
+                let to = if gone.clicked() || touch.secondary_clicked() { Some(Mark::RuledOut) } else if found.clicked() || touch.clicked() { Some(Mark::Found) } else { None };
+                if let Some(to) = to {
+                    self.marks[i] = if mark == to { Mark::Unknown } else { to };
                 }
-                let name = RichText::new(e.name());
-                ui.label(match mark {
-                    Mark::Found => name.color(GREEN).strong(),
-                    Mark::RuledOut => name.weak().strikethrough(),
-                    Mark::Unknown => name,
-                });
-                if *mark == Mark::Unknown && open {
-                    ui.weak(format!("{left}")).on_hover_text("Ghosts left if you find this one");
-                }
-            }));
+            }
+            touch.on_hover_text(if !open { "No ghost that is left has this".to_owned() } else if mark == Mark::Unknown { format!("{left} ghosts left if you find this one") } else { "Click to clear".to_owned() });
         }
     }
 
@@ -683,50 +776,73 @@ impl App {
 
     fn side(&mut self, ui: &mut Ui, g: &Game) {
         let d = &g.difficulties[self.difficulty];
-        egui::ComboBox::from_id_salt("difficulty").width(270.0).selected_text(&d.name).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("difficulty").width(ui.available_width() - 2.0).selected_text(&d.name).show_ui(ui, |ui| {
             for (i, x) in g.difficulties.iter().enumerate() {
                 ui.selectable_value(&mut self.difficulty, i, &x.name);
             }
         });
-        egui::ComboBox::from_id_salt("map").width(270.0).selected_text(&g.maps[self.map].name).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("map").width(ui.available_width() - 2.0).selected_text(&g.maps[self.map].name).show_ui(ui, |ui| {
             for (i, x) in g.maps.iter().enumerate() {
                 ui.selectable_value(&mut self.map, i, &x.name);
             }
         });
         let d = &g.difficulties[self.difficulty];
         let m = &g.maps[self.map];
-        ui.weak(format!("{} evidence, sanity starts at {}, pills +{}", d.evidence, d.start_sanity, d.pill));
-        ui.weak(format!("drain x{}, player x{}, ghost x{}, setup {} s", d.drain, d.player_speed, d.ghost_speed, d.setup));
-        if m.rooms > 0 {
-            ui.weak(format!("{} rooms, {} floors", m.rooms, m.floors));
-        }
-        ui.checkbox(&mut self.blood_moon, "Blood Moon (ghosts 15% faster)");
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.ghost_name).hint_text("ghost name").desired_width(120.0));
-            ui.checkbox(&mut self.alone, "answers alone");
-        });
-        ui.separator();
-        ui.strong("Evidence");
-        self.evidence(ui, g);
-        ui.separator();
-        ui.strong("Hunt sanity");
+        ui.weak(format!("{} evidence, setup {} s, {} rooms", d.evidence, d.setup, m.rooms)).on_hover_text(format!(
+            "Sanity starts at {}, pills +{}\nSanity drain x{}, player speed x{}, ghost speed x{}\n{} floors",
+            d.start_sanity, d.pill, d.drain, d.player_speed, d.ghost_speed, m.floors));
+        ui.add_space(6.0);
+        self.left(ui, g);
+        ui.scope(|ui| self.evidence(ui, g));
         let mut on = self.hunt_sanity.is_some();
-        if ui.checkbox(&mut on, "It hunted at average sanity").changed() {
+        if ui.checkbox(&mut on, "It hunted at average sanity").on_hover_text("Removes the ghosts that cannot hunt that early. Not for cursed hunts.").changed() {
             self.hunt_sanity = on.then_some(50);
         }
         if let Some(s) = &mut self.hunt_sanity {
             ui.add(egui::Slider::new(s, 0..=100).suffix("%"));
-            ui.weak("Not for cursed hunts.");
         }
-        ui.separator();
-        ui.strong("Timers");
-        self.timers(ui, g);
-        ui.separator();
-        ui.strong("Footsteps");
-        self.steps(ui, rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon));
-        ui.separator();
-        if ui.button(format!("Reset all ({})", key(Action::Reset))).clicked() {
-            self.act(Action::Reset);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.strong("Timers");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut beeps = !self.muted;
+                if ui.checkbox(&mut beeps, "beep").on_hover_text("Beeps at every step of a timer").changed() {
+                    self.muted = !beeps;
+                }
+            });
+        });
+        ui.scope(|ui| self.timers(ui, g));
+        ui.add_space(6.0);
+        egui::CollapsingHeader::new(RichText::new("Footsteps").strong()).id_salt("steps").default_open(true).show(ui, |ui| {
+            self.steps(ui, rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon));
+        });
+        egui::CollapsingHeader::new(RichText::new("Notes").strong()).id_salt("notes").default_open(true).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.ghost_name).hint_text("ghost name").desired_width(120.0));
+                ui.checkbox(&mut self.alone, "answers alone");
+            });
+            ui.checkbox(&mut self.blood_moon, "Blood Moon").on_hover_text("Ghosts are 15% faster");
+        });
+    }
+
+    /// How many ghosts are left, by name once it is a handful.
+    fn left(&mut self, ui: &mut Ui, g: &Game) {
+        let left = self.remaining(g);
+        let ids: Vec<(i32, String)> = left.iter().map(|x| (x.id, x.name.clone())).collect();
+        match ids.len() {
+            0 => { ui.label(RichText::new("No ghost fits").size(17.0).strong().color(RED)); }
+            1 => { ui.label(RichText::new(format!("It is the {}", ids[0].1)).size(17.0).strong().color(GREEN)); }
+            n => { ui.label(RichText::new(format!("{n} ghosts left")).size(17.0).strong()); }
+        }
+        if (2..=5).contains(&ids.len()) {
+            ui.horizontal_wrapped(|ui| {
+                for (id, name) in ids {
+                    if ui.small_button(name).clicked() {
+                        self.selected = Some(id);
+                        self.tab = Tab::Ghosts;
+                    }
+                }
+            });
         }
     }
 
@@ -746,7 +862,7 @@ impl App {
     fn ghosts(&mut self, ui: &mut Ui, g: &Game) {
         let left = self.remaining(g).len();
         ui.horizontal_wrapped(|ui| {
-            ui.heading(format!("{left} of {} ghosts possible", g.ghosts.len()));
+            ui.heading(format!("{left} of {} ghosts", g.ghosts.len()));
             let box_ = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("search  (X)").desired_width(150.0));
             if std::mem::take(&mut self.focus_search) {
                 box_.request_focus();
@@ -948,20 +1064,41 @@ impl App {
     }
 
     fn compact_view(&mut self, ui: &mut Ui, g: &Game) {
-        self.evidence(ui, g);
-        ui.separator();
-        self.timers(ui, g);
-        ui.separator();
+        ui.scope(|ui| self.evidence(ui, g));
+        ui.add_space(6.0);
+        ui.scope(|ui| self.timers(ui, g));
+        ui.add_space(6.0);
         let left = self.remaining(g);
-        ui.strong(format!("{} possible", left.len()));
-        ui.label(left.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", "));
+        match left.len() {
+            0 => { ui.label(RichText::new("No ghost fits").size(16.0).strong().color(RED)); }
+            1 => { ui.label(RichText::new(format!("It is the {}", left[0].name)).size(16.0).strong().color(GREEN)); }
+            n => { ui.label(RichText::new(format!("{n} ghosts left")).size(16.0).strong()); }
+        }
+        if left.len() > 4 {
+            ui.label(left.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", "));
+            return;
+        }
+        // Few enough to say how to tell them apart.
+        let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
+        for x in left {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(AMBER, &x.name);
+                ui.weak(format!("{} m/s, hunts at {}", speed_text(x.id, factor), hunt_text(x.id)));
+            });
+            if let Some(a) = rules::abilities(x.id).first() {
+                ui.label(*a);
+            }
+        }
     }
 
     fn top(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             let mut on = self.compact;
-            if ui.checkbox(&mut on, "Small window on top (C)").changed() {
+            if ui.checkbox(&mut on, if self.compact { "Small (C)" } else { "Small window on top (C)" }).changed() {
                 self.set_compact(ui.ctx(), on);
+            }
+            if ui.button(format!("New game ({})", key(Action::Reset))).on_hover_text("Clears evidence and timers. A brings the evidence back").clicked() {
+                self.act(Action::Reset);
             }
             if ui.button("Shortcuts (Esc)").clicked() {
                 self.help = !self.help;
@@ -1061,7 +1198,7 @@ impl eframe::App for App {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (tab, name) in TABS {
-                        ui.selectable_value(&mut self.tab, tab, RichText::new(name).size(15.0)).on_hover_text("Tab / Shift+Tab");
+                        ui.selectable_value(&mut self.tab, tab, RichText::new(name).size(15.5)).on_hover_text("Tab / Shift+Tab");
                     }
                 });
                 ui.separator();

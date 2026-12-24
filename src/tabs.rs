@@ -224,7 +224,7 @@ impl MapTab {
             self.level = Some((number, slot));
             self.pictures.clear();
             self.textures.clear();
-            (self.view, self.floor, self.zoom, self.shift) = (0, 0, 1.0, Vec2::ZERO);
+            (self.view, self.floor, self.zoom, self.shift) = (0, usize::MAX, 1.0, Vec2::ZERO);
         }
         let Some((_, slot)) = &mut self.level else { return };
         let views = match slot.poll() {
@@ -262,7 +262,8 @@ impl MapTab {
         let floors = &usable[self.view].floors;
         self.floors = floors.len();
         if self.floor >= floors.len() {
-            self.floor = 0;
+            // Open on the floor with the most rooms, not on the basement.
+            self.floor = (0..floors.len()).rev().max_by_key(|i| floors[*i].rooms.len()).unwrap_or(0);
         }
         ui.horizontal_wrapped(|ui| {
             for (i, f) in floors.iter().enumerate() {
@@ -709,10 +710,12 @@ impl GuideTab {
             map.name, d.name, if blood_moon { ", Blood Moon" } else { "" }, d.pill, d.pill as f32 / (self.team + 1) as f32));
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            // Long lines are hard to follow.
+            ui.set_max_width(ui.available_width().min(860.0));
             markdown(ui, section(TEAMS[self.team]), "team");
             for title in ["Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"] {
                 ui.add_space(10.0);
-                egui::CollapsingHeader::new(RichText::new(title).strong().size(16.0)).default_open(true)
+                egui::CollapsingHeader::new(RichText::new(title).strong().size(16.0)).default_open(false)
                     .show(ui, |ui| markdown(ui, section(title), title));
             }
             ui.add_space(8.0);
