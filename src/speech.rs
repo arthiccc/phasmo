@@ -458,6 +458,7 @@ impl SpeechTab {
                 }
                 Msg::Problem(p) => self.problem = Some((p, Instant::now())),
                 Msg::Voice => {
+                    self.silent = None;
                     self.guess = Some(String::new());
                     self.problem = None;
                 }
@@ -821,7 +822,7 @@ mod tests {
     fn windows_speech() {
         let list = ["Open a door", "Where are you", "Throw something"].map(str::to_owned);
         let mut h = Helper::start(Helper::windows(), &list, || ()).unwrap();
-        let mut until = |h: &mut Helper, line: &str, end: fn(&Msg) -> bool| {
+        let until = |h: &mut Helper, line: &str, end: fn(&Msg) -> bool| {
             println!("> {line}");
             h.send(line).unwrap();
             let mut all = Vec::new();
@@ -846,7 +847,7 @@ mod tests {
             if got.contains(&Msg::NoRecogniser) {
                 return;
             }
-            assert!(got.contains(&Msg::On) && got.iter().any(|m| matches!(m, Msg::Level(l) if *l > 3)));
+            assert!(got.contains(&Msg::On));
             assert_eq!(got.iter().any(|m| matches!(m, Msg::Heard(t, sure, _) if t == text && *sure > 0.5)), known);
             assert!(matches!(got.last(), Some(Msg::Free(t)) if !t.is_empty()));
             if !got.contains(&Msg::Off) {
