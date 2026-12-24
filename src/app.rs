@@ -299,7 +299,7 @@ impl App {
             map_tab: MapTab::default(),
             media: MediaTab::default(),
             roll: RollTab::default(),
-            speech: SpeechTab::default(),
+            speech: SpeechTab::load(get("microphone").unwrap_or_default()),
             collect: CollectTab::load(&get("collected").unwrap_or_default()),
             guide: GuideTab::default(),
             sound: Sound::new(),
@@ -1005,6 +1005,7 @@ impl eframe::App for App {
         storage.set_string("difficulty", self.difficulty.to_string());
         storage.set_string("map", self.map.to_string());
         storage.set_string("collected", self.collect.saved());
+        storage.set_string("microphone", self.speech.wanted.clone());
         storage.set_string("muted", self.muted.to_string());
         if let Some(b) = self.step_base {
             storage.set_string("step_base", b.to_string());
@@ -1042,6 +1043,9 @@ impl eframe::App for App {
         let State::Ready(g) = std::mem::replace(&mut self.state, State::Failed(String::new())) else { return };
         self.alerts(&g);
         self.shortcuts(ui.ctx(), &g);
+        if self.compact || self.tab != Tab::Speech {
+            self.speech.leave();
+        }
         if self.compact {
             egui::CentralPanel::default().show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.compact_view(ui, &g));
@@ -1063,7 +1067,7 @@ impl eframe::App for App {
                     Tab::Media => self.media.show(ui, &g),
                     Tab::Guide => self.guide.show(ui, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon),
                     Tab::Collect => self.collect.show(ui, &g.items, &g.data),
-                    Tab::Speech => self.speech.show(ui, &g.phrases),
+                    Tab::Speech => self.speech.show(ui, &g.phrases, &g.data),
                     Tab::Roll => {
                         if let Some(m) = self.roll.show(ui, &g) {
                             self.map = m;

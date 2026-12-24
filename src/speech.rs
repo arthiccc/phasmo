@@ -1,9 +1,11 @@
 //! Everything the game listens for, how to say it, and Windows' own voice and speech recognition to practise with.
 use crate::game::Phrase;
-use eframe::egui::{self, Color32, RichText, Ui};
-use std::io::Write;
-use std::process::{Command, Stdio};
+use eframe::egui::{self, Color32, RichText, Ui, Vec2};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
 
 /// Word, IPA (American), and how an Indonesian would spell the sound. Capitals carry the stress, ê is the e in "emas".
 /// th = tongue between the teeth without voice, dh = the same with voice.
@@ -82,82 +84,226 @@ fn traps(phrase: &str) -> Vec<String> {
     out
 }
 
+/// What the Windows helper reports, one line each.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Heard {
+enum Msg {
+    /// The microphone is open, from here on speaking counts.
+    On,
+    Off,
+    Mic(String),
+    /// Every microphone Windows knows.
+    Devices(Vec<String>),
+    /// 0 to 100.
+    Level(u32),
+    Problem(String),
+    Voice,
+    /// What it thinks so far, while the player is still talking.
+    Guess(String),
+    /// One of the game's phrases, how sure Windows is, and the same for each word.
+    Heard(String, f32, Vec<(String, f32)>),
+    /// Someone spoke, but it was none of the game's phrases.
+    Unsure,
+    /// The same recording understood as any English.
+    Free(String),
+    Clip,
     Said,
-    /// What was understood, how sure Windows is, and the same for each word.
-    Phrase(String, f32, Vec<(String, f32)>),
-    Nothing,
     NoVoice,
     NoRecogniser,
-    Failed(String),
+    NoMic(String),
+    Error(String),
 }
 
-/// Reads one line, says it with an installed English voice.
-const SAY: &str = r#"$ErrorActionPreference='Stop'
-[Console]::InputEncoding=[Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Speech
-$rate=[int][Console]::In.ReadLine(); $text=[Console]::In.ReadLine()
-$s=New-Object System.Speech.Synthesis.SpeechSynthesizer
-$v=$s.GetInstalledVoices() | ? { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'en*' } | sort { $_.VoiceInfo.Culture.Name -ne 'en-US' } | select -First 1
-if(!$v){ 'NOVOICE'; exit }
-$s.SelectVoice($v.VoiceInfo.Name); $s.Rate=$rate
-if($env:PHASMO_WAV){ $s.SetOutputToWaveFile($env:PHASMO_WAV) }
-$s.Speak($text); $s.Dispose(); 'SAID'"#;
-
-/// Reads the phrases, one per line, and listens once for any of them.
-const LISTEN: &str = r#"$ErrorActionPreference='Stop'
-[Console]::InputEncoding=[Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Speech
-$r=[System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() | ? { $_.Culture.Name -like 'en*' } | sort { $_.Culture.Name -ne 'en-US' } | select -First 1
-if(!$r){ 'NORECOGNISER'; exit }
-$e=New-Object System.Speech.Recognition.SpeechRecognitionEngine($r)
-$c=New-Object System.Speech.Recognition.Choices
-while($null -ne ($l=[Console]::In.ReadLine())){ if($l){ $c.Add([string[]]@($l)) } }
-$b=New-Object System.Speech.Recognition.GrammarBuilder; $b.Culture=$r.Culture; $b.Append($c)
-$e.LoadGrammar((New-Object System.Speech.Recognition.Grammar($b)))
-if($env:PHASMO_WAV){ $e.SetInputToWaveFile($env:PHASMO_WAV) } else { $e.SetInputToDefaultAudioDevice() }
-$x=$e.Recognize([TimeSpan]::FromSeconds(7))
-if(!$x){ 'NOTHING'; exit }
-$i=[Globalization.CultureInfo]::InvariantCulture
-'HEARD'; $x.Text; $x.Confidence.ToString($i)
-foreach($w in $x.Words){ $w.Text+' '+$w.Confidence.ToString($i) }"#;
-
-fn run(script: &str, input: &str) -> Heard {
-    let mut c = Command::new("powershell");
-    c.args(["-NoProfile", "-NonInteractive", "-Command", script]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(NO_WINDOW);
-    }
-    let out = c.spawn().and_then(|mut p| {
-        if let Some(mut i) = p.stdin.take() {
-            i.write_all(input.as_bytes())?;
+fn parse(line: &str) -> Option<Msg> {
+    let mut p = line.trim_end().split('\t');
+    let kind = p.next()?;
+    let mut text = || p.next().unwrap_or_default().to_owned();
+    Some(match kind {
+        "ON" => Msg::On,
+        "OFF" => Msg::Off,
+        "MIC" => Msg::Mic(text()),
+        "DEVICES" => Msg::Devices(p.map(str::to_owned).collect()),
+        "LEVEL" => Msg::Level(text().parse().ok()?),
+        "PROBLEM" => Msg::Problem(text()),
+        "VOICE" => Msg::Voice,
+        "GUESS" => Msg::Guess(text()),
+        "HEARD" => {
+            let (sure, phrase) = (text().parse().ok()?, text());
+            let mut each = Vec::new();
+            while let (Some(w), Some(c)) = (p.next(), p.next()) {
+                each.push((w.to_owned(), c.parse().ok()?));
+            }
+            Msg::Heard(phrase, sure, each)
         }
-        p.wait_with_output()
-    });
-    match out {
-        Ok(o) => parse(&String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr)),
-        Err(e) => Heard::Failed(e.to_string()),
+        "UNSURE" => Msg::Unsure,
+        "FREE" => Msg::Free(text()),
+        "CLIP" => Msg::Clip,
+        "SAID" => Msg::Said,
+        "NOVOICE" => Msg::NoVoice,
+        "NORECOGNISER" => Msg::NoRecogniser,
+        "NOMIC" => Msg::NoMic(text()),
+        "ERROR" => Msg::Error(text()),
+        _ => return None,
+    })
+}
+
+/// The two ways to be understood, the same two the game offers.
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Engine {
+    /// The game's own Vosk recogniser and model.
+    #[default]
+    Game,
+    Windows,
+}
+
+/// The game's recogniser and its English model.
+fn game_files(data: &Path) -> [PathBuf; 2] {
+    [data.join("Plugins/x86_64/libRecognissimo.dll"), data.join("StreamingAssets/LanguageModels/English")]
+}
+
+/// A program that listens or speaks, kept running so that nothing has to start up between two tries.
+struct Helper {
+    child: Child,
+    input: ChildStdin,
+    got: Receiver<Msg>,
+}
+
+impl Helper {
+    /// Windows' voice and speech recognition.
+    fn windows() -> Command {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", include_str!("speech.ps1")]);
+        c
+    }
+
+    /// The game's recogniser, in a second copy of this program.
+    fn game(data: &Path) -> std::io::Result<Command> {
+        // Only Windows can load the game's library. Elsewhere a stand-in can be put in the path.
+        let mut c = if cfg!(windows) { Command::new(std::env::current_exe()?) } else { Command::new("phasmo-listen") };
+        c.arg("listen").args(game_files(data));
+        Ok(c)
+    }
+
+    fn start(mut c: Command, phrases: &[String], wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const NO_WINDOW: u32 = 0x0800_0000;
+            c.creation_flags(NO_WINDOW);
+        }
+        let mut child = c.spawn()?;
+        let mut input = child.stdin.take().unwrap();
+        let (out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let (tx, got) = channel();
+        // Read all the time, as the recogniser logs a lot and would stop once the pipe is full.
+        let errors = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            let mut part = [0; 4096];
+            while let Ok(n @ 1..) = err.read(&mut part) {
+                if all.len() < 1 << 16 {
+                    all.extend_from_slice(&part[..n]);
+                }
+            }
+            String::from_utf8_lossy(&all).into_owned()
+        });
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if let Some(m) = parse(&line) {
+                    if tx.send(m).is_err() {
+                        return;
+                    }
+                    wake();
+                }
+            }
+            // It only ends by itself when something is wrong.
+            let why = errors.join().unwrap_or_default();
+            let why = why.lines().find(|l| !l.trim().is_empty() && !l.starts_with("LOG")).unwrap_or("it stopped by itself").to_owned();
+            let _ = tx.send(Msg::Error(why));
+            wake();
+        });
+        writeln!(input, "{}\n{}", phrases.len(), phrases.join("\n"))?;
+        input.flush()?;
+        Ok(Self { child, input, got })
+    }
+
+    fn send(&mut self, line: &str) -> std::io::Result<()> {
+        writeln!(self.input, "{line}")?;
+        self.input.flush()
     }
 }
 
-fn parse(out: &str, err: &str) -> Heard {
-    let mut l = out.lines().map(str::trim).filter(|l| !l.is_empty());
-    match l.next() {
-        Some("SAID") => Heard::Said,
-        Some("NOVOICE") => Heard::NoVoice,
-        Some("NORECOGNISER") => Heard::NoRecogniser,
-        Some("NOTHING") => Heard::Nothing,
-        Some("HEARD") => {
-            let text = l.next().unwrap_or_default().to_owned();
-            let sure = l.next().and_then(|x| x.parse().ok()).unwrap_or(0.0);
-            Heard::Phrase(text, sure, l.filter_map(|w| w.rsplit_once(' ').and_then(|(w, c)| Some((w.to_owned(), c.parse().ok()?)))).collect())
-        }
-        _ => Heard::Failed(err.lines().find(|l| !l.trim().is_empty()).unwrap_or("Windows speech did not start").to_owned()),
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
+}
+
+/// Which words of the phrase are in what was heard, in the same order.
+fn matched(phrase: &[String], heard: &[String]) -> Vec<bool> {
+    let (n, m) = (phrase.len(), heard.len());
+    let mut best = vec![vec![0; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            best[i][j] = if phrase[i] == heard[j] { best[i + 1][j + 1] + 1 } else { best[i + 1][j].max(best[i][j + 1]) };
+        }
+    }
+    let (mut i, mut j, mut out) = (0, 0, vec![false; n]);
+    while i < n && j < m {
+        if phrase[i] == heard[j] {
+            out[i] = true;
+            (i, j) = (i + 1, j + 1);
+        } else if best[i + 1][j] >= best[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+fn holds(heard: &str, phrase: &str) -> bool {
+    let (heard, phrase) = (words(heard).join(" "), words(phrase).join(" "));
+    !phrase.is_empty() && heard.contains(&phrase)
+}
+
+/// One time the player spoke.
+#[derive(Default)]
+struct Try {
+    engine: Engine,
+    /// The phrase that was open.
+    pick: usize,
+    /// The game phrase it was taken for.
+    phrase: Option<(String, f32, Vec<(String, f32)>)>,
+    /// Any English. None while Windows still works on it.
+    free: Option<String>,
+}
+
+impl Try {
+    /// The game looks for the phrase anywhere in what it heard.
+    fn right(&self, target: &str) -> bool {
+        self.phrase.as_ref().is_some_and(|p| holds(&p.0, target))
+    }
+    /// For every word of the target whether it came across.
+    fn marks(&self, target: &str) -> Vec<bool> {
+        let want = words(target);
+        match &self.phrase {
+            Some((_, _, each)) if self.right(target) => {
+                let at = each.windows(want.len()).position(|x| x.iter().zip(&want).all(|(a, b)| a.0.to_lowercase() == *b));
+                at.map_or(vec![true; want.len()], |at| each[at..at + want.len()].iter().map(|w| w.1 >= 0.5).collect())
+            }
+            Some((text, ..)) if self.engine == Engine::Game => matched(&want, &words(text)),
+            _ => matched(&want, &words(self.free.as_deref().unwrap_or_default())),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Mic {
+    #[default]
+    Off,
+    Opening,
+    On,
 }
 
 #[derive(Default)]
@@ -165,9 +311,30 @@ pub struct SpeechTab {
     group: Option<usize>,
     find: String,
     pick: usize,
-    job: Option<(Receiver<Heard>, bool)>,
-    last: Option<(usize, Heard)>,
+    /// Windows, which also does all the talking.
+    helper: Option<Helper>,
+    /// The game's recogniser.
+    ear: Option<Helper>,
+    engine: Engine,
+    devices: Vec<String>,
+    /// The microphone the player picked. Empty for Windows' default.
+    pub wanted: String,
+    mic: Mic,
+    mic_name: String,
+    level: f32,
+    /// When the microphone opened, until the first sound comes in.
+    silent: Option<Instant>,
+    problem: Option<(String, Instant)>,
+    guess: Option<String>,
+    last: Option<Try>,
+    clip: bool,
+    talking: bool,
+    trouble: Option<String>,
 }
+
+const GREEN: Color32 = Color32::from_rgb(120, 230, 120);
+const ORANGE: Color32 = Color32::from_rgb(250, 170, 90);
+const NO_ENGLISH: &str = "In Windows settings open Time & language, Language, and add English (United States) with its speech option.";
 
 pub const GROUPS: [(&str, &str); 4] = [
     ("Ghost commands", "Say these near the ghost, no item needed."),
@@ -177,21 +344,168 @@ pub const GROUPS: [(&str, &str); 4] = [
 ];
 
 impl SpeechTab {
-    fn start(&mut self, ctx: &egui::Context, listen: bool, input: String) {
-        let (tx, rx) = channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(run(if listen { LISTEN } else { SAY }, &input));
-            ctx.request_repaint();
-        });
-        self.job = Some((rx, listen));
+    pub fn load(microphone: String) -> Self {
+        Self { wanted: microphone, ..Default::default() }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, all: &[Phrase]) {
-        if let Some(r) = self.job.as_ref().and_then(|(rx, _)| rx.try_recv().ok()) {
-            self.job = None;
-            self.last = Some((self.pick, r));
+    fn send(&mut self, ctx: &egui::Context, all: &[Phrase], data: &Path, engine: Engine, line: &str) -> bool {
+        self.trouble = None;
+        let slot = if engine == Engine::Game { &mut self.ear } else { &mut self.helper };
+        let mut result = Ok(());
+        if slot.is_none() {
+            let ctx = ctx.clone();
+            let list: Vec<String> = all.iter().map(|p| p.text.clone()).collect();
+            let command = if engine == Engine::Game { Helper::game(data) } else { Ok(Helper::windows()) };
+            match command.and_then(|c| Helper::start(c, &list, move || ctx.request_repaint())) {
+                Ok(h) => *slot = Some(h),
+                Err(e) => result = Err(e),
+            }
         }
+        if let Some(h) = slot {
+            result = h.send(line);
+        }
+        if let Err(e) = result {
+            self.stopped(engine);
+            self.trouble = Some(format!("Speech did not start: {e}"));
+            return false;
+        }
+        true
+    }
+
+    fn stopped(&mut self, engine: Engine) {
+        if engine == Engine::Game {
+            self.ear = None;
+        } else {
+            self.helper = None;
+        }
+        self.talking = false;
+        if engine == self.engine {
+            self.mic = Mic::Off;
+            self.clip = false;
+            self.guess = None;
+        }
+    }
+
+    fn say(&mut self, ctx: &egui::Context, all: &[Phrase], data: &Path, line: String) {
+        // The microphone must not take the loudspeaker for the player.
+        if self.mic != Mic::Off {
+            if let Some(e) = &mut self.ear {
+                let _ = e.send("HUSH");
+            }
+        }
+        self.talking = self.send(ctx, all, data, Engine::Windows, &line);
+    }
+
+    fn open(&mut self, ctx: &egui::Context, all: &[Phrase], data: &Path) {
+        self.last = None;
+        self.problem = None;
+        self.level = 0.0;
+        if self.engine == Engine::Game && !game_files(data).iter().all(|f| f.exists()) {
+            self.trouble = Some("The game's recogniser was not found in its folder. Use Windows speech instead.".into());
+            return;
+        }
+        let line = format!("OPEN\t{}", self.wanted);
+        if self.send(ctx, all, data, self.engine, &line) {
+            self.mic = Mic::Opening;
+        }
+    }
+
+    /// Closes the microphone when the player looks at something else.
+    pub fn leave(&mut self) {
+        if self.mic != Mic::Off {
+            self.mic = Mic::Off;
+            self.guess = None;
+            if let Some(h) = if self.engine == Engine::Game { &mut self.ear } else { &mut self.helper } {
+                let _ = h.send("CLOSE");
+            }
+        }
+    }
+
+    fn take(&mut self) {
+        for engine in [Engine::Windows, Engine::Game] {
+            self.take_from(engine);
+        }
+    }
+
+    fn take_from(&mut self, engine: Engine) {
+        let Some(h) = (if engine == Engine::Game { &mut self.ear } else { &mut self.helper }) else { return };
+        let mut all = Vec::new();
+        let ended = loop {
+            match h.got.try_recv() {
+                Ok(m) => all.push(m),
+                Err(e) => break e == std::sync::mpsc::TryRecvError::Disconnected,
+            }
+        };
+        for m in all {
+            match m {
+                Msg::On if self.mic == Mic::Opening => {
+                    self.mic = Mic::On;
+                    self.silent = Some(Instant::now());
+                }
+                Msg::On | Msg::Off => {
+                    // An old "on" can still arrive after the player closed it.
+                    if m == Msg::Off && self.mic == Mic::On {
+                        self.mic = Mic::Off;
+                    }
+                }
+                Msg::Mic(n) => self.mic_name = n,
+                Msg::Devices(d) => self.devices = d,
+                Msg::Level(l) => {
+                    self.level = l as f32 / 100.0;
+                    if l >= 3 {
+                        self.silent = None;
+                    }
+                }
+                Msg::Problem(p) => self.problem = Some((p, Instant::now())),
+                Msg::Voice => {
+                    self.guess = Some(String::new());
+                    self.problem = None;
+                }
+                Msg::Guess(g) => self.guess = Some(g),
+                Msg::Heard(text, sure, each) => {
+                    self.guess = None;
+                    self.last = Some(Try { pick: self.pick, engine, phrase: Some((text, sure, each)), free: (engine == Engine::Game).then(String::new) });
+                }
+                Msg::Unsure => {
+                    self.guess = None;
+                    self.last = Some(Try { pick: self.pick, engine, phrase: None, free: (engine == Engine::Game).then(String::new) });
+                }
+                Msg::Free(t) => {
+                    if let Some(l) = &mut self.last {
+                        l.free = Some(t);
+                    }
+                }
+                Msg::Clip => self.clip = true,
+                Msg::Said => {
+                    self.talking = false;
+                    if let Some(e) = self.ear.as_mut().filter(|_| engine == Engine::Windows) {
+                        let _ = e.send("WAKE");
+                    }
+                }
+                Msg::NoVoice => self.trouble = Some(format!("Windows has no English voice. {NO_ENGLISH}")),
+                Msg::NoRecogniser => {
+                    self.mic = Mic::Off;
+                    self.trouble = Some(format!("Windows has no English speech recognition. {NO_ENGLISH}"));
+                }
+                Msg::NoMic(e) => {
+                    self.mic = Mic::Off;
+                    self.trouble = Some(format!("The microphone could not be opened. Plug one in, or let desktop apps use it under Microphone access. ({e})"));
+                }
+                Msg::Error(e) => {
+                    self.trouble = Some(format!("{}: {e}", if engine == Engine::Game { "The game's recogniser" } else { "Windows speech" }));
+                    if self.mic == Mic::Opening {
+                        self.mic = Mic::Off;
+                    }
+                }
+            }
+        }
+        if ended {
+            self.stopped(engine);
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, all: &[Phrase], data: &Path) {
+        self.take();
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.group, None, format!("All {}", all.len()));
             for (i, g) in GROUPS.iter().enumerate() {
@@ -199,7 +513,7 @@ impl SpeechTab {
             }
             ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find a phrase").desired_width(150.0));
         });
-        ui.label(RichText::new(self.group.map_or("The game only matches these exact phrases. Extra words around them make it harder.", |g| GROUPS[g].1)).weak());
+        ui.label(RichText::new(self.group.map_or("The game looks for these exact phrases in what you say. A few words before or after are fine.", |g| GROUPS[g].1)).weak());
         ui.separator();
         let find = self.find.to_lowercase();
         let rows: Vec<usize> = (0..all.len()).filter(|i| self.group.is_none_or(|g| g == all[*i].group) && all[*i].text.to_lowercase().contains(&find)).collect();
@@ -231,52 +545,56 @@ impl SpeechTab {
             ui.vertical(|ui| {
                 egui::ScrollArea::vertical().id_salt("lesson").auto_shrink(false).show(ui, |ui| {
                     if let Some(p) = all.get(self.pick).filter(|_| !rows.is_empty()) {
-                        self.lesson(ui, p, all);
+                        self.lesson(ui, p, all, &rows, data);
                     }
                 });
             });
         });
     }
 
-    fn lesson(&mut self, ui: &mut Ui, p: &Phrase, all: &[Phrase]) {
-        ui.heading(&p.text);
-        ui.label(RichText::new(spelled(&p.text)).size(18.0).color(Color32::from_rgb(120, 190, 255)));
-        let busy = self.job.is_some();
+    fn lesson(&mut self, ui: &mut Ui, p: &Phrase, all: &[Phrase], rows: &[usize], data: &Path) {
         let ctx = ui.ctx().clone();
+        // The phrase itself, coloured by how the last try went.
+        let marks = self.last.as_ref().filter(|t| t.pick == self.pick && (t.phrase.is_some() || t.free.is_some())).map(|t| t.marks(&p.text));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
+            let mut n = 0;
+            for w in p.text.split_whitespace() {
+                let counts = w.chars().any(|c| c.is_alphabetic());
+                let c = match marks.as_ref().filter(|_| counts).and_then(|m| m.get(n)) {
+                    Some(true) => GREEN,
+                    Some(false) => ORANGE,
+                    None => ui.visuals().strong_text_color(),
+                };
+                n += counts as usize;
+                ui.label(RichText::new(w).size(24.0).color(c));
+            }
+        });
+        ui.label(RichText::new(spelled(&p.text)).size(18.0).color(Color32::from_rgb(120, 190, 255)));
+        let busy = self.talking;
         ui.add_space(4.0);
-        ui.add_enabled_ui(!busy, |ui| ui.horizontal_wrapped(|ui| {
-            if ui.button("Listen").clicked() {
-                self.start(&ctx, false, format!("0\n{}\n", p.text));
-            }
-            if ui.button("Slow").clicked() {
-                self.start(&ctx, false, format!("-6\n{}\n", p.text));
-            }
-            if ui.button("Say it (mic check)").on_hover_text("Windows listens for up to 7 seconds").clicked() {
-                self.start(&ctx, true, all.iter().map(|p| format!("{}\n", p.text)).collect());
-            }
-        }));
-        let green = Color32::from_rgb(120, 230, 120);
-        let orange = Color32::from_rgb(250, 170, 90);
-        match (&self.job, &self.last) {
-            (Some((_, true)), _) => { ui.colored_label(green, "Speak now..."); }
-            (Some(_), _) => { ui.weak("Playing..."); }
-            (None, Some((at, h))) if *at == self.pick => match h {
-                Heard::Said => { ui.label(""); }
-                Heard::Phrase(text, sure, each) => {
-                    let same = words(text) == words(&p.text);
-                    let c = if same && *sure >= 0.7 { green } else { orange };
-                    ui.colored_label(c, if same { format!("Understood, {:.0}% sure", sure * 100.0) } else { format!("It heard \"{text}\"") });
-                    if let Some(w) = each.iter().filter(|_| same).min_by(|a, b| a.1.total_cmp(&b.1)).filter(|w| w.1 < 0.8) {
-                        ui.label(format!("Weakest word: {} ({:.0}%)", w.0, w.1 * 100.0));
-                    }
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(!busy, |ui| {
+                if ui.button("Hear it").clicked() {
+                    self.say(&ctx, all, data, format!("SAY\t0\t{}", p.text));
                 }
-                Heard::Nothing => { ui.colored_label(orange, "It did not match any phrase. Speak a bit louder and finish the words."); }
-                Heard::NoVoice => { ui.colored_label(orange, "Windows has no English voice. Add English (United States) with speech in Windows' language settings."); }
-                Heard::NoRecogniser => { ui.colored_label(orange, "Windows has no English speech recognition. Add English (United States) with speech in Windows' language settings."); }
-                Heard::Failed(e) => { ui.colored_label(orange, format!("Windows speech failed: {e}")); }
-            },
-            _ => { ui.label(""); }
-        }
+                if ui.button("Slow").clicked() {
+                    self.say(&ctx, all, data, format!("SAY\t-6\t{}", p.text));
+                }
+                if ui.add_enabled(self.clip, egui::Button::new("Hear myself")).on_hover_text("Plays what the microphone just recorded").clicked() {
+                    self.talking = self.send(&ctx, all, data, self.engine, "MINE");
+                }
+            });
+            let at = rows.iter().position(|i| *i == self.pick).unwrap_or(0);
+            if ui.add_enabled(at > 0, egui::Button::new("Previous")).clicked() {
+                self.pick = rows[at - 1];
+            }
+            if ui.add_enabled(at + 1 < rows.len(), egui::Button::new("Next")).clicked() {
+                self.pick = rows[at + 1];
+            }
+        });
+        ui.add_space(6.0);
+        self.mic_box(ui, p, all, data);
         ui.add_space(6.0);
         egui::Grid::new("words").num_columns(4).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
             let mut seen = Vec::new();
@@ -289,7 +607,7 @@ impl SpeechTab {
                 ui.label(x.map_or("", |x| x.2));
                 ui.weak(x.map_or(String::new(), |x| format!("/{}/", x.1)));
                 if ui.add_enabled(!busy, egui::Button::new("Slow").small()).clicked() {
-                    self.start(&ctx, false, format!("-6\n{w}\n"));
+                    self.say(&ctx, all, data, format!("SAY\t-6\t{w}"));
                 }
                 ui.end_row();
                 seen.push(w);
@@ -306,6 +624,155 @@ impl SpeechTab {
         ui.add_space(6.0);
         ui.label(RichText::new("CAPITALS = louder. ê = e in \"emas\", é = e in \"enak\", ii and uu = longer.").weak());
     }
+
+    /// The microphone: always shows whether it is open, whether sound comes in, and what was understood.
+    fn mic_box(&mut self, ui: &mut Ui, p: &Phrase, all: &[Phrase], data: &Path) {
+        let (green, orange) = (GREEN, ORANGE);
+        let ctx = ui.ctx().clone();
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Understood by");
+                let before = self.engine;
+                ui.selectable_value(&mut self.engine, Engine::Game, "the game's Vosk")
+                    .on_hover_text("The recogniser and English model from your game folder, with the game's phrase list and matching. Same as Vosk in the game's voice options.");
+                ui.selectable_value(&mut self.engine, Engine::Windows, "Windows speech").on_hover_text("For when you picked Windows in the game's voice options");
+                if before != self.engine {
+                    let (now, was) = (self.engine, self.mic != Mic::Off);
+                    self.engine = before;
+                    self.leave();
+                    self.engine = now;
+                    (self.last, self.clip, self.trouble) = (None, false, None);
+                    self.devices.clear();
+                    if was {
+                        self.open(&ctx, all, data);
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                let text = if self.mic == Mic::Off { "Turn on microphone" } else { "Turn off microphone" };
+                if ui.add(egui::Button::new(RichText::new(text).size(16.0)).min_size(Vec2::new(170.0, 32.0))).clicked() {
+                    if self.mic == Mic::Off {
+                        self.open(&ctx, all, data);
+                    } else {
+                        self.leave();
+                    }
+                }
+                match self.mic {
+                    Mic::Off => { ui.weak("Then just speak. It keeps listening until you turn it off."); }
+                    Mic::Opening => {
+                        ui.spinner();
+                        ui.label("Starting, do not speak yet...");
+                    }
+                    Mic::On if self.talking => { ui.weak("Paused while the sound plays"); }
+                    Mic::On => { ui.colored_label(green, format!("Listening. Say: {}", p.text)); }
+                }
+            });
+            if self.mic == Mic::On {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), egui::Sense::hover());
+                ui.painter().rect_filled(bar, 4.0, ui.visuals().extreme_bg_color);
+                let full = egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * self.level.clamp(0.0, 1.0), bar.height()));
+                ui.painter().rect_filled(full, 4.0, green);
+                if self.engine == Engine::Game {
+                    let mut pick = self.mic_name.clone();
+                    egui::ComboBox::from_id_salt("microphone").selected_text(&self.mic_name).width(260.0).show_ui(ui, |ui| {
+                        for d in &self.devices {
+                            ui.selectable_value(&mut pick, d.clone(), d);
+                        }
+                    });
+                    if pick != self.mic_name {
+                        self.mic_name = pick.clone();
+                        self.wanted = pick;
+                        self.open(&ctx, all, data);
+                    }
+                } else if !self.mic_name.is_empty() {
+                    ui.weak(format!("Microphone: {}", self.mic_name));
+                }
+                let silent = self.silent.is_some_and(|t| t.elapsed() > Duration::from_secs(4)) && !self.talking;
+                let problem = self.problem.as_ref().filter(|p| p.1.elapsed() < Duration::from_secs(4)).and_then(|p| match p.0.as_str() {
+                    "TooSoft" => Some("Too quiet. Come closer or turn the microphone up."),
+                    "TooLoud" => Some("Too loud. Move back a little."),
+                    "TooFast" => Some("Too fast. Slow down a little."),
+                    "TooSlow" => Some("Too slow. Say it in one go."),
+                    "TooNoisy" => Some("A lot of background noise."),
+                    _ => None,
+                });
+                if silent {
+                    ui.colored_label(orange, "No sound is coming in. If you are speaking, pick another microphone or check that it is not muted.");
+                } else if let Some(t) = problem {
+                    ui.colored_label(orange, t);
+                }
+            }
+            if let Some(t) = &self.trouble {
+                ui.colored_label(orange, t);
+            }
+            if self.mic == Mic::On || self.trouble.is_some() {
+                ui.horizontal(|ui| {
+                    if ui.small_button("Sound settings").on_hover_text("Opens Windows' sound settings, to pick the default input or turn it up").clicked() {
+                        settings("ms-settings:sound");
+                    }
+                    if ui.small_button("Microphone access").on_hover_text("Opens Windows' privacy settings").clicked() {
+                        settings("ms-settings:privacy-microphone");
+                    }
+                });
+            }
+
+            // What it understood. While the player talks this fills in live.
+            if let Some(g) = &self.guess {
+                ui.separator();
+                ui.weak("Hearing you...");
+                ui.label(RichText::new(if g.is_empty() { "..." } else { g }).size(18.0));
+                return;
+            }
+            let Some(t) = self.last.as_ref().filter(|t| t.pick == self.pick) else { return };
+            ui.separator();
+            let right = t.right(&p.text);
+            if let (Engine::Game, Some((text, _, each))) = (t.engine, &t.phrase) {
+                ui.weak("The game would hear");
+                ui.label(RichText::new(text).size(20.0).color(if right { green } else { orange }));
+                if right {
+                    ui.colored_label(green, "Accepted. The game takes this.");
+                } else if let Some(x) = all.iter().filter(|x| holds(text, &x.text)).max_by_key(|x| x.text.len()) {
+                    ui.colored_label(orange, format!("Not this phrase. The game would take it as \"{}\".", x.text));
+                } else {
+                    ui.colored_label(orange, "Not accepted. The orange words above did not come across.");
+                }
+                let weak = each.iter().filter(|w| w.1 < 0.8 && words(&p.text).contains(&w.0)).min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some(w) = weak {
+                    ui.label(format!("Weakest word: {} ({:.0}% sure)", w.0, w.1 * 100.0));
+                }
+                return;
+            }
+            match (&t.phrase, &t.free) {
+                (Some((_, sure, each)), _) if right => {
+                    let good = *sure >= 0.7;
+                    ui.label(RichText::new(if good { "Good, it understood you" } else { "Understood, but not clearly" }).size(18.0).color(if good { green } else { orange }));
+                    ui.label(format!("{:.0}% sure", sure * 100.0));
+                    if let Some(w) = each.iter().min_by(|a, b| a.1.total_cmp(&b.1)).filter(|w| w.1 < 0.8) {
+                        ui.label(format!("Weakest word: {} ({:.0}%)", w.0, w.1 * 100.0));
+                    }
+                }
+                (_, None) => { ui.weak("Working out what you said..."); }
+                (None, Some(f)) if f.is_empty() => {
+                    ui.label(RichText::new("It heard you, but no clear words").size(18.0).color(orange));
+                    ui.label("Say the whole phrase a bit louder and finish each word.");
+                }
+                _ => { ui.label(RichText::new("Not yet, try again").size(18.0).color(orange)); }
+            }
+            if let Some(f) = t.free.as_ref().filter(|f| !f.is_empty()) {
+                ui.label(format!("You said: {f}"));
+            }
+            if let Some((x, ..)) = t.phrase.as_ref().filter(|_| !right) {
+                ui.label(format!("Closest game phrase: {x}"));
+            }
+        });
+    }
+}
+
+/// Opens a page of Windows' settings.
+fn settings(page: &str) {
+    let _ = Command::new("explorer.exe").arg(page).spawn();
 }
 
 #[cfg(test)]
@@ -325,25 +792,66 @@ mod tests {
 
     #[test]
     fn answers() {
-        assert_eq!(parse("HEARD\r\nOpen a door\r\n0.91\r\nOpen 0.9\r\na 0.5\r\n", ""), Heard::Phrase("Open a door".into(), 0.91, vec![("Open".into(), 0.9), ("a".into(), 0.5)]));
-        assert_eq!(parse("NOTHING\r\n", ""), Heard::Nothing);
-        assert_eq!(parse("", "no mic\n"), Heard::Failed("no mic".into()));
+        assert_eq!(parse("HEARD\t0.91\tOpen a door\tOpen\t0.9\ta\t0.5\r"), Some(Msg::Heard("Open a door".into(), 0.91, vec![("Open".into(), 0.9), ("a".into(), 0.5)])));
+        assert_eq!(parse("FREE\t"), Some(Msg::Free(String::new())));
+        assert_eq!(parse("something else"), None);
     }
 
-    /// Lets Windows talk to itself through a file.
+    #[test]
+    fn words_that_came_across() {
+        let t = Try { free: Some("were are you".into()), ..Default::default() };
+        assert_eq!(t.marks("Where are you?"), [false, true, true]);
+        let t = Try { phrase: Some(("Where are you".into(), 0.6, vec![("Where".into(), 0.3), ("are".into(), 0.9), ("you".into(), 0.9)])), ..Default::default() };
+        assert!(t.right("Where are you?"));
+        assert_eq!(t.marks("Where are you?"), [false, true, true]);
+        assert_eq!(matched(&words("give us a sign"), &words("a sign give us a")), [true, true, true, false]);
+    }
+
+    #[test]
+    fn the_games_rule() {
+        let heard = |t: &str| Try { phrase: Some((t.into(), 1.0, vec![])), ..Default::default() };
+        assert!(heard("can you throw something leave").right("Throw something"));
+        assert!(!heard("throw some thing").right("Throw something"));
+        assert_eq!(heard("where a you").marks("Where are you"), [true, false, true]);
+    }
+
+    /// Lets Windows talk to itself through files, over the same path as the microphone.
     #[cfg(windows)]
     #[test]
     fn windows_speech() {
-        let wav = std::env::temp_dir().join("phasmo-test.wav");
-        std::env::set_var("PHASMO_WAV", &wav);
-        let said = run(SAY, "0\nWhere are you\n");
-        println!("say: {said:?}");
-        assert!(matches!(said, Heard::Said | Heard::NoVoice), "{said:?}");
-        if said == Heard::Said {
-            let heard = run(LISTEN, "Open a door\nWhere are you\nThrow something\n");
-            println!("listen: {heard:?}");
-            assert!(matches!(&heard, Heard::Phrase(t, ..) if t == "Where are you") || heard == Heard::NoRecogniser, "{heard:?}");
+        let list = ["Open a door", "Where are you", "Throw something"].map(str::to_owned);
+        let mut h = Helper::start(Helper::windows(), &list, || ()).unwrap();
+        let mut until = |h: &mut Helper, line: &str, end: fn(&Msg) -> bool| {
+            println!("> {line}");
+            h.send(line).unwrap();
+            let mut all = Vec::new();
+            loop {
+                let m = h.got.recv_timeout(Duration::from_secs(60)).expect("no answer");
+                if !matches!(m, Msg::Level(_)) {
+                    println!("{m:?}");
+                }
+                all.push(m);
+                if end(all.last().unwrap()) {
+                    return all;
+                }
+            }
+        };
+        for (n, (text, known)) in [("Where are you", true), ("Bananas are my breakfast", false), ("Throw something", true)].into_iter().enumerate() {
+            let wav = std::env::temp_dir().join(format!("phasmo-test-{n}.wav"));
+            let said = until(&mut h, &format!("SAVE\t{}\t{text}", wav.display()), |m| *m == Msg::Said);
+            if said.contains(&Msg::NoVoice) {
+                return;
+            }
+            let got = until(&mut h, &format!("FILE\t{}", wav.display()), |m| matches!(m, Msg::Free(_) | Msg::NoRecogniser | Msg::NoMic(_) | Msg::Error(_)));
+            if got.contains(&Msg::NoRecogniser) {
+                return;
+            }
+            assert!(got.contains(&Msg::On) && got.iter().any(|m| matches!(m, Msg::Level(l) if *l > 3)));
+            assert_eq!(got.iter().any(|m| matches!(m, Msg::Heard(t, sure, _) if t == text && *sure > 0.5)), known);
+            assert!(matches!(got.last(), Some(Msg::Free(t)) if !t.is_empty()));
+            if !got.contains(&Msg::Off) {
+                until(&mut h, "", |m| *m == Msg::Off);
+            }
         }
-        std::env::remove_var("PHASMO_WAV");
     }
 }

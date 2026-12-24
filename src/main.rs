@@ -4,6 +4,8 @@ mod app;
 mod art;
 mod collect;
 mod dump;
+#[cfg(windows)]
+mod ear;
 mod game;
 mod level;
 mod place;
@@ -20,6 +22,15 @@ pub const WINDOW: [f32; 2] = [1200.0, 800.0];
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let [cmd, dll, model] = &args[..] {
+        if cmd == "listen" {
+            if let Err(e) = ear::run(Path::new(dll), Path::new(model)) {
+                println!("ERROR\t{e}");
+            }
+            return Ok(());
+        }
+    }
     if let [cmd, dir] = &args[..] {
         if cmd == "check" {
             check(Path::new(dir));
