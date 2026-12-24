@@ -61,6 +61,7 @@ pub struct MapTab {
     textures: HashMap<Sprite, egui::TextureHandle>,
     view: usize,
     floor: usize,
+    floors: usize,
     shown: [bool; Kind::ALL.len()],
     zoom: f32,
     shift: Vec2,
@@ -69,7 +70,7 @@ pub struct MapTab {
 impl Default for MapTab {
     fn default() -> Self {
         let shown = Kind::ALL.map(|k| !matches!(k, Kind::Water | Kind::Switch));
-        Self { level: None, pictures: HashMap::new(), textures: HashMap::new(), view: 0, floor: 0, shown, zoom: 1.0, shift: Vec2::ZERO }
+        Self { level: None, pictures: HashMap::new(), textures: HashMap::new(), view: 0, floor: 0, floors: 1, shown, zoom: 1.0, shift: Vec2::ZERO }
     }
 }
 
@@ -78,6 +79,12 @@ fn floor_name(n: i32) -> String {
 }
 
 impl MapTab {
+    /// Goes up or down. Floors are stored from the lowest.
+    pub fn floor(&mut self, by: isize) {
+        self.floor = self.floor.saturating_add_signed(by).min(self.floors.saturating_sub(1));
+        (self.zoom, self.shift) = (1.0, Vec2::ZERO);
+    }
+
     pub fn show(&mut self, ui: &mut Ui, g: &Game, map: &Map) {
         let Some(number) = map.level else {
             ui.colored_label(RED, "This map's level file was not found.");
@@ -125,6 +132,7 @@ impl MapTab {
             });
         }
         let floors = &usable[self.view].floors;
+        self.floors = floors.len();
         if self.floor >= floors.len() {
             self.floor = 0;
         }

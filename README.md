@@ -1,31 +1,82 @@
 # phasmo
 
-Offline Phasmophobia companion in Rust. Every value comes from your own installed game files, nothing is guessed.
+[![download for windows](https://img.shields.io/badge/%E2%AC%87%20download%20for%20windows-ff9f2e?style=for-the-badge)](https://github.com/arthiccc/phasmo/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
 
-It only reads files on disk. It never touches the running game or its memory.
+one exe, no install. open the newest build, scroll down, grab `phasmo-windows` (github wants u logged in for that). needs phasmophobia on the same pc.
 
-## What it does
+[![build](https://github.com/arthiccc/phasmo/actions/workflows/build.yml/badge.svg)](https://github.com/arthiccc/phasmo/actions/workflows/build.yml)
 
-- Narrows down the ghost from evidence, including difficulties that hide some of it
-- Lists the signature abilities of each ghost, with the real numbers
-- Shows speed, hunt sanity, smudge and cooldown times and the journal text for each ghost
-- Rules ghosts out by hand, and greys out evidence that no remaining ghost can have
-- The game's own maps, floor by floor, with every possible breaker and cursed item spot, hiding spots, closets, keys, sinks, light switches and room names. Restricted contracts show each part that can be open.
-- Setup, smudge, hunt, cursed hunt and cooldown timers for the chosen difficulty and map, with beeps you can mute
-- Footstep counter that shows m/s after you calibrate it once, and can play steps at a chosen speed to compare
-- Money for photos, videos and sounds by equipment tier
-- Random map and item picker
-- Small always-on-top window for playing in borderless mode
+**find the ghost. offline. one exe.**
 
-Hotkeys: F5 setup start, F6 smudged, F7 hunt start, F8 hunt end, F9 footstep, F10 reset, F11 cursed hunt.
+every number comes from ur own game files, nothing from a wiki. no server, no account, works w/o internet. it only reads files on disk, it never touches the running game or its memory.
 
-## Where the numbers come from
+same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3](https://github.com/arthiccc/bg3). built w/ Claude.
 
-- Ghost evidence, difficulty presets, maps, marker positions, money and texts are read from your install when the app starts.
-- Abilities, speeds, hunt sanity and timers are compiled into the game, so they were read once from the game code (0.21.1.0) and stored in `src/rules.rs`. The app warns you when your game has another version.
+![all 30 ghosts in a list, the picked one explained on the right](docs/ghosts.png)
 
-After a game update, `phasmo.exe dump "<game folder>"` packs what is needed to check them again into a `phasmo-dump` folder.
+- **ghosts:** mark evidence and the list shrinks, also on difficulties that hide some. the small number next to each evidence = ghosts left if u find it
+- **one page per ghost:** speed, hunt sanity, what gives it away, smudge + cooldown times, and what the other ghosts still in the race would show instead
+- **hunt sanity:** it hunted at 65%? everything that can't is gone
+- **maps:** the game's own maps, floor by floor, w/ every possible breaker + cursed item spot, hiding spots, closets, keys, sinks, light switches, room names. restricted contracts too
+- **timers:** setup, smudge, hunt, cursed hunt, cooldown, for ur difficulty and map. they beep, u can mute it
+- **footsteps:** tap along to get the m/s, or play steps at any speed to compare. calibrate it once first
+- **media money:** what each photo, video and sound pays by tier
+- **random:** picks a map or items for u
 
-`phasmo.exe check "<game folder>" > check.txt` tries every map and writes down which ones could not be read.
+![narrowed down to a few ghosts w/ the timers running](docs/narrow.png)
 
-Builds run on GitHub Actions. Not affiliated with Kinetic Games.
+## shortcuts
+
+the first group works while the game has focus, so u never have to alt-tab. press `H` in the app for the list.
+
+| anywhere, also in game | |
+|---|---|
+| `Ctrl+Alt+1` to `7` | evidence: found, no, clear |
+| `F5` | setup start |
+| `F6` | smudged |
+| `F7` / `F11` | hunt / cursed hunt start |
+| `F8` | hunt end |
+| `F9` | tap a footstep |
+| `F10` | reset all |
+
+| in the app | |
+|---|---|
+| `1` to `7` | evidence: found, no, clear |
+| `Shift+1` to `7` | evidence: no |
+| `Up` `Down` or `K` `J` | pick a ghost |
+| `X` or right click | rule it out |
+| `/` | search names + abilities, enter picks the first |
+| `Z` | undo, even after a reset (evidence, not timers) |
+| `G` `M` `P` `R` | ghosts, map, media money, random |
+| `[` `]` | previous / next map |
+| `-` `=` | easier / harder difficulty |
+| `Page Up` `Page Down` | floors on the map |
+| `C` | small window on top |
+| `Ctrl +` `Ctrl -` | bigger / smaller text |
+
+evidence order: EMF 5, Spirit Box, Ultraviolet, Ghost Orb, Writing, Freezing, D.O.T.S
+
+## small window
+
+stays on top of the game. play in borderless or windowed.
+
+![small always on top window](docs/small.png)
+
+## where the numbers come from
+
+- evidence, difficulties, maps, marker spots, money and texts are read from ur install every time the app opens
+- abilities, speeds, hunt sanity and timers are compiled into the game, so they were read once from its code (0.21.1.0) and live in `src/rules.rs`. other version? the app warns u
+
+after a game update:
+- `phasmo.exe check "<game folder>" > check.txt` tries every map and writes down which ones it couldn't read
+- `phasmo.exe dump "<game folder>"` packs what's needed to check the numbers again into a `phasmo-dump` folder
+
+## run it
+
+open the exe. windows may say it "protected your pc" cuz the exe isn't signed: click **more info**, then **run anyway**.
+
+if it doesn't find the game, paste the folder's path in the box.
+
+build urself: `cargo build --release`. or don't, github actions builds the exe on every push.
+
+not affiliated w/ Kinetic Games. the game's data, text and maps are theirs, and are read from ur own copy.

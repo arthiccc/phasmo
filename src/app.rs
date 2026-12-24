@@ -2,8 +2,8 @@ use crate::game::{self, Evidence, Game};
 use crate::rules::{self, Mark};
 use crate::sound::Sound;
 use crate::tabs::{MapTab, MediaTab, RollTab};
-use eframe::egui::{self, Color32, RichText, Ui};
-use global_hotkey::hotkey::{Code, HotKey};
+use eframe::egui::{self, Align2, Color32, FontId, Key, RichText, Ui, Vec2};
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
@@ -53,6 +53,98 @@ const KEYS: [(Action, Code, &str); 7] = [
     (Action::CursedHunt, Code::F11, "F11"),
 ];
 
+/// With Ctrl+Alt these mark evidence while the game has focus.
+const EVIDENCE_KEYS: [Code; 7] = [Code::Digit1, Code::Digit2, Code::Digit3, Code::Digit4, Code::Digit5, Code::Digit6, Code::Digit7];
+
+fn evidence_key(i: usize) -> HotKey {
+    HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), EVIDENCE_KEYS[i])
+}
+
+const TABS: [(Tab, &str, &str); 4] =
+    [(Tab::Ghosts, "Ghosts", "G"), (Tab::Map, "Map", "M"), (Tab::Media, "Media money", "P"), (Tab::Roll, "Random", "R")];
+
+const HELP: [(&str, &[(&str, &str)]); 3] = [
+    ("Anywhere, also while you play", &[
+        ("Ctrl+Alt+1 to 7", "evidence: found, no, clear"),
+        ("F5", "setup start"),
+        ("F6", "smudged"),
+        ("F7 / F11", "hunt / cursed hunt start"),
+        ("F8", "hunt end"),
+        ("F9", "tap a footstep"),
+        ("F10", "reset all"),
+    ]),
+    ("Evidence and ghosts", &[
+        ("1 to 7", "evidence: found, no, clear"),
+        ("Shift+1 to 7", "evidence: no"),
+        ("Up / Down or K / J", "pick a ghost"),
+        ("X", "rule out the picked ghost"),
+        ("/", "search names and abilities"),
+        ("Z", "undo, also after a reset"),
+    ]),
+    ("Window", &[
+        ("G  M  P  R", "ghosts, map, media money, random"),
+        ("[  ]", "previous / next map"),
+        ("-  =", "easier / harder difficulty"),
+        ("Page Up / Page Down", "floors on the map"),
+        ("C", "small window on top"),
+        ("Ctrl + / Ctrl -", "bigger / smaller text"),
+        ("Esc", "clear the search, close this"),
+        ("H", "this list"),
+    ]),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sort {
+    Name,
+    Speed,
+    Hunt,
+}
+
+/// What undo brings back.
+#[derive(Clone, PartialEq)]
+struct Snapshot {
+    marks: [Mark; 7],
+    excluded: Vec<i32>,
+    hunt_sanity: Option<i32>,
+}
+
+/// Short name and colour of an evidence, for the list.
+fn chip(e: Evidence) -> (&'static str, Color32) {
+    match e {
+        Evidence::Emf => ("EMF", Color32::from_rgb(235, 110, 100)),
+        Evidence::SpiritBox => ("Box", Color32::from_rgb(240, 165, 80)),
+        Evidence::Ultraviolet => ("UV", Color32::from_rgb(190, 135, 240)),
+        Evidence::Orb => ("Orb", Color32::from_rgb(235, 215, 110)),
+        Evidence::Writing => ("Book", Color32::from_rgb(110, 165, 245)),
+        Evidence::Freezing => ("Cold", Color32::from_rgb(120, 215, 235)),
+        Evidence::Dots => ("DOTS", Color32::from_rgb(120, 210, 130)),
+    }
+}
+
+fn next_mark(m: Mark) -> Mark {
+    match m {
+        Mark::Unknown => Mark::Found,
+        Mark::Found => Mark::RuledOut,
+        Mark::RuledOut => Mark::Unknown,
+    }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+fn speed_text(ghost: i32, factor: f32) -> String {
+    let s = rules::speed(ghost);
+    let (a, b) = (s.min * factor, s.max * factor);
+    if a == b { format!("{a:.2}") } else { format!("{a:.2} to {b:.2}") }
+}
+
+fn hunt_text(ghost: i32) -> String {
+    let h = rules::hunt(ghost);
+    if h.min == h.max { format!("{}%", h.max) } else { format!("{} to {}%", h.min, h.max) }
+}
+
 fn key(action: Action) -> &'static str {
     KEYS.iter().find(|k| k.0 == action).map_or("", |k| k.2)
 }
@@ -72,6 +164,13 @@ pub struct App {
     selected: Option<i32>,
     /// Ghosts the user ruled out by hand.
     excluded: Vec<i32>,
+    search: String,
+    focus_search: bool,
+    sort: Sort,
+    help: bool,
+    undo: Vec<Snapshot>,
+    /// The state undo compares against, one per frame.
+    last: Snapshot,
     ghost_name: String,
     alone: bool,
     start: Option<Instant>,
@@ -111,7 +210,12 @@ impl App {
         let get = |k| cc.storage.and_then(|s| s.get_string(k));
         let dir = std::env::args().nth(1).or_else(|| get("dir")).unwrap_or_else(|| DEFAULT_DIR.into());
         let manager = GlobalHotKeyManager::new().ok();
-        let hotkeys_ok = manager.as_ref().is_some_and(|m| KEYS.iter().all(|k| m.register(HotKey::new(None, k.1)).is_ok()));
+        let hotkeys_ok = manager.as_ref().is_some_and(|m| {
+            // Both are tried in full, so one taken key does not disable the rest.
+            let plain = KEYS.iter().filter(|k| m.register(HotKey::new(None, k.1)).is_err()).count();
+            let evidence = (0..7).filter(|i| m.register(evidence_key(*i)).is_err()).count();
+            plain + evidence == 0
+        });
         // Wake the window up even while the game has focus.
         let ctx = cc.egui_ctx.clone();
         let (tx, rx) = channel();
@@ -133,6 +237,12 @@ impl App {
             hunt_sanity: None,
             selected: None,
             excluded: Vec::new(),
+            search: String::new(),
+            focus_search: false,
+            sort: Sort::Name,
+            help: false,
+            undo: Vec::new(),
+            last: Snapshot { marks: Default::default(), excluded: Vec::new(), hunt_sanity: None },
             ghost_name: String::new(),
             alone: false,
             start: None,
@@ -200,6 +310,9 @@ impl App {
                 if let Some(k) = KEYS.iter().find(|k| HotKey::new(None, k.1).id() == e.id) {
                     self.act(k.0);
                 }
+                if let Some(i) = (0..7).find(|i| evidence_key(*i).id() == e.id) {
+                    self.marks[i] = next_mark(self.marks[i]);
+                }
             }
         }
         if let State::Loading(rx) = &self.state {
@@ -214,6 +327,139 @@ impl App {
                 };
             }
         }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot { marks: self.marks, excluded: self.excluded.clone(), hunt_sanity: self.hunt_sanity }
+    }
+
+    /// Notes a change made since the last frame, wherever it came from.
+    fn track(&mut self, busy: bool) {
+        let now = self.snapshot();
+        // A dragged slider counts as one change, once it is let go.
+        if now != self.last && !busy {
+            self.undo.push(std::mem::replace(&mut self.last, now));
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+        }
+    }
+
+    fn undo(&mut self) {
+        if let Some(s) = self.undo.pop() {
+            (self.marks, self.excluded, self.hunt_sanity) = (s.marks, s.excluded.clone(), s.hunt_sanity);
+            self.last = s;
+        }
+    }
+
+    fn set_compact(&mut self, ctx: &egui::Context, on: bool) {
+        self.compact = on;
+        let (level, size) = if on {
+            (egui::WindowLevel::AlwaysOnTop, [330.0, 600.0])
+        } else {
+            (egui::WindowLevel::Normal, crate::WINDOW)
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
+    }
+
+    /// Moves the picked ghost up or down the list.
+    fn pick(&mut self, g: &Game, by: isize) {
+        let ids: Vec<i32> = self.listed(g).iter().map(|x| x.id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let at = ids.iter().position(|id| Some(*id) == self.selected);
+        let to = at.map_or(0, |i| (i as isize + by).clamp(0, ids.len() as isize - 1) as usize);
+        self.selected = Some(ids[to]);
+        self.tab = Tab::Ghosts;
+    }
+
+    /// Rules out one ghost and picks the one that takes its place.
+    fn rule_out(&mut self, g: &Game, id: i32) {
+        let ids: Vec<i32> = self.listed(g).iter().map(|x| x.id).collect();
+        if let Some(i) = ids.iter().position(|x| *x == id) {
+            self.selected = ids.get(i + 1).or_else(|| i.checked_sub(1).and_then(|i| ids.get(i))).copied();
+            self.excluded.push(id);
+        }
+    }
+
+    /// Keys that only work while this window has focus.
+    fn shortcuts(&mut self, ctx: &egui::Context, g: &Game) {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.help = false;
+            self.search.clear();
+        }
+        if ctx.text_edit_focused() {
+            return;
+        }
+        let events = ctx.input(|i| i.events.clone());
+        for e in events {
+            let egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } = e else { continue };
+            if modifiers.command && key == Key::Z {
+                self.undo();
+            }
+            if modifiers.command || modifiers.ctrl || modifiers.alt {
+                continue;
+            }
+            let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
+            // Shift+1 types "!", so the physical key decides.
+            if let Some(i) = digits.iter().position(|d| *d == physical_key.unwrap_or(key) || *d == key) {
+                self.marks[i] = match (modifiers.shift, self.marks[i]) {
+                    (true, Mark::RuledOut) => Mark::Unknown,
+                    (true, _) => Mark::RuledOut,
+                    (false, m) => next_mark(m),
+                };
+                continue;
+            }
+            let maps = g.maps.len();
+            match key {
+                Key::ArrowDown | Key::J => self.pick(g, 1),
+                Key::ArrowUp | Key::K => self.pick(g, -1),
+                Key::X if self.tab == Tab::Ghosts => {
+                    if let Some(id) = self.selected {
+                        self.rule_out(g, id);
+                    }
+                }
+                Key::Z => self.undo(),
+                Key::Slash => {
+                    self.tab = Tab::Ghosts;
+                    self.focus_search = true;
+                }
+                Key::G => self.tab = Tab::Ghosts,
+                Key::M => self.tab = Tab::Map,
+                Key::P => self.tab = Tab::Media,
+                Key::R => self.tab = Tab::Roll,
+                Key::OpenBracket => self.map = (self.map + maps - 1) % maps,
+                Key::CloseBracket => self.map = (self.map + 1) % maps,
+                Key::Minus => self.difficulty = self.difficulty.saturating_sub(1),
+                Key::Equals | Key::Plus => self.difficulty = (self.difficulty + 1).min(g.difficulties.len() - 1),
+                Key::PageUp => self.map_tab.floor(1),
+                Key::PageDown => self.map_tab.floor(-1),
+                Key::C => self.set_compact(ctx, !self.compact),
+                Key::H | Key::F1 => self.help = !self.help,
+                _ => {}
+            }
+        }
+    }
+
+    fn help_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.help;
+        egui::Window::new("Shortcuts").open(&mut open).collapsible(false).resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+                for (title, keys) in HELP {
+                    ui.strong(title);
+                    egui::Grid::new(title).num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
+                        for (k, what) in keys {
+                            ui.label(RichText::new(*k).monospace().color(AMBER));
+                            ui.label(*what);
+                            ui.end_row();
+                        }
+                    });
+                    ui.add_space(8.0);
+                }
+            });
+        self.help = open;
     }
 
     fn bpm(&self) -> Option<f32> {
@@ -294,14 +540,16 @@ impl App {
     fn evidence(&mut self, ui: &mut Ui, g: &Game) {
         for e in Evidence::ALL {
             let i = e as usize - 1;
-            // Whether any ghost that is still possible could show this too.
-            let open = self.marks[i] != Mark::Unknown || {
+            // How many ghosts would be left if this turned up too.
+            let left = {
                 let mut marks = self.marks;
                 marks[i] = Mark::Found;
-                !self.fitting(g, &marks).is_empty()
+                self.fitting(g, &marks).len()
             };
+            let open = self.marks[i] != Mark::Unknown || left > 0;
             let mark = &mut self.marks[i];
             ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| {
+                ui.label(RichText::new((i + 1).to_string()).monospace().weak());
                 if ui.selectable_label(*mark == Mark::Found, RichText::new("found").color(GREEN)).clicked() {
                     *mark = if *mark == Mark::Found { Mark::Unknown } else { Mark::Found };
                 }
@@ -314,6 +562,9 @@ impl App {
                     Mark::RuledOut => name.weak().strikethrough(),
                     Mark::Unknown => name,
                 });
+                if *mark == Mark::Unknown && open {
+                    ui.weak(format!("{left}")).on_hover_text("Ghosts left if you find this one");
+                }
             }));
         }
     }
@@ -367,12 +618,12 @@ impl App {
 
     fn side(&mut self, ui: &mut Ui, g: &Game) {
         let d = &g.difficulties[self.difficulty];
-        egui::ComboBox::from_id_salt("difficulty").width(210.0).selected_text(&d.name).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("difficulty").width(270.0).selected_text(&d.name).show_ui(ui, |ui| {
             for (i, x) in g.difficulties.iter().enumerate() {
                 ui.selectable_value(&mut self.difficulty, i, &x.name);
             }
         });
-        egui::ComboBox::from_id_salt("map").width(210.0).selected_text(&g.maps[self.map].name).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("map").width(270.0).selected_text(&g.maps[self.map].name).show_ui(ui, |ui| {
             for (i, x) in g.maps.iter().enumerate() {
                 ui.selectable_value(&mut self.map, i, &x.name);
             }
@@ -414,10 +665,35 @@ impl App {
         }
     }
 
-    fn list(&mut self, ui: &mut Ui, g: &Game) {
-        let left = self.remaining(g);
-        let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
-        ui.heading(format!("{} of {} ghosts possible", left.len(), g.ghosts.len()));
+    /// The remaining ghosts that match the search, in the chosen order.
+    fn listed<'a>(&self, g: &'a Game) -> Vec<&'a game::Ghost> {
+        let find = self.search.trim().to_lowercase();
+        let mut out = self.remaining(g);
+        out.retain(|x| x.name.to_lowercase().contains(&find) || rules::abilities(x.id).iter().any(|a| a.to_lowercase().contains(&find)));
+        match self.sort {
+            Sort::Name => {}
+            Sort::Speed => out.sort_by(|a, b| rules::speed(b.id).max.total_cmp(&rules::speed(a.id).max)),
+            Sort::Hunt => out.sort_by_key(|x| -rules::hunt(x.id).max),
+        }
+        out
+    }
+
+    fn ghosts(&mut self, ui: &mut Ui, g: &Game) {
+        let left = self.remaining(g).len();
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(format!("{left} of {} ghosts possible", g.ghosts.len()));
+            let box_ = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("search  ( / )").desired_width(150.0));
+            if std::mem::take(&mut self.focus_search) {
+                box_.request_focus();
+            }
+            // Enter goes back to the list, on the best match.
+            if box_.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                self.selected = self.listed(g).first().map(|x| x.id);
+            }
+            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo (Z)")).clicked() {
+                self.undo();
+            }
+        });
         if !self.excluded.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Ruled out by you, click to bring back:");
@@ -430,68 +706,179 @@ impl App {
                 self.excluded.retain(|id| Some(*id) != back);
             });
         }
-        if left.is_empty() {
-            ui.colored_label(AMBER, "Nothing fits. Check the evidence and the difficulty.");
+        let list = self.listed(g);
+        if list.is_empty() {
+            ui.colored_label(AMBER, if left == 0 { "Nothing fits. Check the evidence and the difficulty." } else { "No remaining ghost matches the search." });
+            return;
         }
-        for x in left {
-            let (s, h) = (rules::speed(x.id), rules::hunt(x.id));
-            let open = self.selected == Some(x.id);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    if ui.selectable_label(open, RichText::new(&x.name).strong().size(16.0)).clicked() {
-                        self.selected = if open { None } else { Some(x.id) };
-                    }
-                    if ui.small_button("rule out").clicked() {
-                        self.excluded.push(x.id);
-                    }
-                    let kept = rules::guaranteed(x.id);
-                    for e in x.evidence {
-                        let t = RichText::new(e.name());
-                        ui.label(match self.marks[e as usize - 1] {
-                            Mark::Found => t.color(GREEN),
-                            Mark::RuledOut => t.weak().strikethrough(),
-                            Mark::Unknown if kept == Some(e) => t.underline(),
-                            Mark::Unknown => t,
-                        });
-                    }
-                    if x.id == rules::id::MIMIC {
-                        ui.label("+ always Ghost Orb");
-                    }
+        // The page on the right always shows a ghost.
+        let shown = list.iter().find(|x| Some(x.id) == self.selected).unwrap_or(&list[0]);
+        self.selected = Some(shown.id);
+        ui.add_space(4.0);
+        let wide = ui.available_width() > 620.0;
+        let height = ui.available_height();
+        if wide {
+            let half = (ui.available_width() * 0.5).min(520.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(Vec2::new(half, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(half);
+                    self.rows(ui, g, &list, height);
                 });
-                let range = |a: f32, b: f32| if a == b { format!("{a:.2}") } else { format!("{a:.2} to {b:.2}") };
-                let hunts = if h.min == h.max { format!("{}%", h.max) } else { format!("{} to {}%", h.min, h.max) };
-                ui.weak(format!("{} m/s   hunts at {hunts} sanity", range(s.min * factor, s.max * factor)));
-                let abilities = rules::abilities(x.id);
-                if !open {
-                    ui.label(*abilities.first().unwrap_or(&""));
-                } else {
-                    ui.strong("Signature abilities");
-                    for a in abilities {
-                        ui.label(format!("\u{2022} {a}"));
-                    }
-                    ui.separator();
-                    if !s.note.is_empty() {
-                        ui.label(format!("Speed (before difficulty): {}.", s.note));
-                    }
-                    ui.label(if s.sight {
-                        format!("Speeds up while it sees a player, up to x{}.", rules::SIGHT_MAX)
-                    } else {
-                        "Does not speed up from seeing a player.".into()
-                    });
-                    if !h.note.is_empty() {
-                        ui.label(format!("Hunt sanity: {}.", h.note));
-                    }
-                    ui.label(format!("Smudge stops hunts for {:.0} s. {:.0} s between hunts.", rules::smudge(x.id), rules::cooldown(x.id)));
-                    if let Some(e) = rules::guaranteed(x.id) {
-                        ui.label(format!("{} is never hidden when the difficulty shows any evidence.", e.name()));
-                    }
-                    if !x.text.is_empty() {
-                        ui.separator();
-                        ui.label(RichText::new(x.text.trim()).italics());
-                    }
-                }
+                ui.separator();
+                ui.vertical(|ui| {
+                    egui::ScrollArea::vertical().id_salt("page").auto_shrink(false).show(ui, |ui| self.page(ui, g, shown));
+                });
             });
+        } else {
+            self.rows(ui, g, &list, height * 0.5);
+            ui.separator();
+            egui::ScrollArea::vertical().id_salt("page").auto_shrink(false).show(ui, |ui| self.page(ui, g, shown));
+        }
+    }
+
+    fn rows(&mut self, ui: &mut Ui, g: &Game, list: &[&game::Ghost], height: f32) {
+        const CHIPS: f32 = 104.0;
+        const CHIP: f32 = 42.0;
+        const ROW: f32 = 21.0;
+        let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
+        let speed_at = CHIPS + 3.0 * CHIP + 8.0;
+        let hunt_at = |w: f32| w - 6.0;
+        let font = FontId::proportional(14.0);
+
+        let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), egui::Sense::hover());
+        let width = head.width() - 10.0; // room for the scroll bar
+        let areas = [(Sort::Name, "Ghost", 0.0, CHIPS), (Sort::Speed, "m/s", speed_at, speed_at + 80.0), (Sort::Hunt, "Hunts at", width - 80.0, width)];
+        for (sort, name, from, to) in areas {
+            let area = egui::Rect::from_min_max(head.min + Vec2::new(from, 0.0), egui::pos2(head.min.x + to, head.max.y));
+            let r = ui.interact(area, ui.scope_id().with(name), egui::Sense::click()).on_hover_text("Click to sort");
+            let c = if self.sort == sort { AMBER } else if r.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+            let (at, side) = if sort == Sort::Hunt { (egui::pos2(area.max.x - 6.0, area.center().y), Align2::RIGHT_CENTER) } else { (egui::pos2(area.min.x + 6.0, area.center().y), Align2::LEFT_CENTER) };
+            ui.painter().text(at, side, name, FontId::proportional(12.0), c);
+            if r.clicked() {
+                self.sort = sort;
+            }
+        }
+        let mut out = None;
+        egui::ScrollArea::vertical().id_salt("rows").auto_shrink(false).max_height(height - 24.0).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (n, x) in list.iter().enumerate() {
+                let (row, touch) = ui.allocate_exact_size(Vec2::new(width, ROW), egui::Sense::click());
+                let on = self.selected == Some(x.id);
+                let v = ui.visuals();
+                let back = if on { v.selection.bg_fill } else if touch.hovered() { v.widgets.hovered.weak_bg_fill } else if n % 2 == 1 { v.faint_bg_color } else { Color32::TRANSPARENT };
+                let (plain, weak) = (if on { Color32::WHITE } else { v.text_color() }, if on { Color32::WHITE } else { v.weak_text_color() });
+                let paint = ui.painter();
+                paint.rect_filled(row, 3.0, back);
+                let y = row.center().y;
+                let at = |dx: f32| egui::pos2(row.min.x + dx, y);
+                paint.text(at(6.0), Align2::LEFT_CENTER, &x.name, FontId::proportional(14.5), if on { Color32::WHITE } else { v.strong_text_color() });
+                for (i, e) in x.evidence.into_iter().enumerate() {
+                    let (name, c) = chip(e);
+                    let found = self.marks[e as usize - 1] == Mark::Found;
+                    let gone = self.marks[e as usize - 1] == Mark::RuledOut;
+                    let area = egui::Rect::from_center_size(at(CHIPS + CHIP * (i as f32 + 0.5)), Vec2::new(CHIP - 4.0, ROW - 5.0));
+                    let (fill, ink) = if found { (c, Color32::BLACK) } else if gone { (Color32::from_gray(38), Color32::from_gray(110)) } else { (Color32::from_gray(34), c) };
+                    paint.rect_filled(area, 3.0, fill);
+                    paint.text(area.center(), Align2::CENTER_CENTER, name, FontId::proportional(11.5), ink);
+                }
+                paint.text(at(speed_at + 6.0), Align2::LEFT_CENTER, speed_text(x.id, factor), font.clone(), plain);
+                paint.text(at(hunt_at(width)), Align2::RIGHT_CENTER, hunt_text(x.id), font.clone(), weak);
+                if touch.clicked() {
+                    self.selected = Some(x.id);
+                }
+                if touch.secondary_clicked() {
+                    out = Some(x.id);
+                }
+                if on && ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::J) || i.key_pressed(Key::K)) {
+                    touch.scroll_to_me(None);
+                }
+                touch.on_hover_text(*rules::abilities(x.id).first().unwrap_or(&""));
+            }
+            ui.add_space(4.0);
+            ui.weak("right click a ghost to rule it out");
+        });
+        if let Some(id) = out {
+            self.rule_out(g, id);
+        }
+    }
+
+    /// Everything about one ghost.
+    fn page(&mut self, ui: &mut Ui, g: &Game, x: &game::Ghost) {
+        let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
+        let (s, h) = (rules::speed(x.id), rules::hunt(x.id));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&x.name).strong().size(24.0));
+            if ui.button("Rule out (X)").clicked() {
+                self.rule_out(g, x.id);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for e in x.evidence {
+                let c = chip(e).1;
+                let name = RichText::new(e.name()).size(15.0);
+                ui.label(match self.marks[e as usize - 1] {
+                    Mark::Found => name.color(Color32::BLACK).background_color(c),
+                    Mark::RuledOut => name.weak().strikethrough(),
+                    Mark::Unknown => name.color(c),
+                });
+            }
+            if x.id == rules::id::MIMIC {
+                ui.label("+ always Ghost Orb");
+            }
+        });
+        if let Some(e) = rules::guaranteed(x.id) {
+            ui.weak(format!("{} is never hidden when the difficulty shows any evidence.", e.name()));
+        }
+        ui.add_space(6.0);
+        egui::Grid::new("facts").num_columns(4).spacing([22.0, 2.0]).show(ui, |ui| {
+            for name in ["m/s", "hunts at", "smudge", "between hunts"] {
+                ui.weak(name);
+            }
+            ui.end_row();
+            for v in [speed_text(x.id, factor), hunt_text(x.id), format!("{:.0} s", rules::smudge(x.id)), format!("{:.0} s", rules::cooldown(x.id))] {
+                ui.label(RichText::new(v).strong().size(17.0));
+            }
+            ui.end_row();
+        });
+        ui.add_space(8.0);
+        ui.strong("What gives it away");
+        for a in rules::abilities(x.id) {
+            ui.label(format!("\u{2022} {a}"));
+        }
+        ui.add_space(8.0);
+        ui.strong("Speed");
+        if !s.note.is_empty() {
+            ui.label(format!("{}{}.", capital(s.note), if factor == 1.0 { "" } else { " (before the difficulty)" }));
+        }
+        ui.label(if s.sight {
+            format!("Speeds up while it sees a player, up to x{}.", rules::SIGHT_MAX)
+        } else {
+            "Does not speed up from seeing a player.".into()
+        });
+        if !h.note.is_empty() {
+            ui.add_space(8.0);
+            ui.strong("Hunt sanity");
+            ui.label(format!("{}.", capital(h.note)));
+        }
+        // Who else fits, and what would tell them apart.
+        let others: Vec<_> = self.remaining(g).into_iter().filter(|o| o.id != x.id).collect();
+        if !others.is_empty() && others.len() <= 12 {
+            ui.add_space(8.0);
+            ui.strong("Still in the race");
+            for o in others {
+                let differ: Vec<_> = o.evidence.iter().filter(|e| !x.evidence.contains(e)).map(|e| e.name()).collect();
+                ui.horizontal_wrapped(|ui| {
+                    if ui.link(&o.name).clicked() {
+                        self.selected = Some(o.id);
+                    }
+                    ui.weak(if differ.is_empty() { "same evidence".to_owned() } else { format!("would show {}", differ.join(", ")) });
+                });
+            }
+        }
+        if !x.text.is_empty() {
+            ui.add_space(8.0);
+            ui.strong("Journal");
+            ui.label(RichText::new(x.text.trim()).italics());
         }
     }
 
@@ -507,17 +894,15 @@ impl App {
 
     fn top(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.checkbox(&mut self.compact, "Small window on top").changed() {
-                let (level, size) = if self.compact {
-                    (egui::WindowLevel::AlwaysOnTop, [330.0, 560.0])
-                } else {
-                    (egui::WindowLevel::Normal, [980.0, 720.0])
-                };
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
+            let mut on = self.compact;
+            if ui.checkbox(&mut on, "Small window on top (C)").changed() {
+                self.set_compact(ui.ctx(), on);
+            }
+            if ui.button("Shortcuts (H)").clicked() {
+                self.help = !self.help;
             }
             if !self.hotkeys_ok {
-                ui.colored_label(AMBER, "Some hotkeys are taken by another program.");
+                ui.colored_label(AMBER, "Some hotkeys are taken by another program, the rest work.");
             }
             if let State::Ready(g) = &self.state {
                 if g.version == rules::VERSION {
@@ -577,6 +962,7 @@ impl eframe::App for App {
         // Taken out so the views can borrow the game while changing the app.
         let State::Ready(g) = std::mem::replace(&mut self.state, State::Failed(String::new())) else { return };
         self.alerts(&g);
+        self.shortcuts(ui.ctx(), &g);
         if self.compact {
             egui::CentralPanel::default().show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.compact_view(ui, &g));
@@ -587,15 +973,13 @@ impl eframe::App for App {
             });
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (tab, name) in [(Tab::Ghosts, "Ghosts"), (Tab::Map, "Map"), (Tab::Media, "Media money"), (Tab::Roll, "Random")] {
-                        ui.selectable_value(&mut self.tab, tab, RichText::new(name).size(15.0));
+                    for (tab, name, key) in TABS {
+                        ui.selectable_value(&mut self.tab, tab, RichText::new(name).size(15.0)).on_hover_text(format!("Press {key}"));
                     }
                 });
                 ui.separator();
                 match self.tab {
-                    Tab::Ghosts => {
-                        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.list(ui, &g));
-                    }
+                    Tab::Ghosts => self.ghosts(ui, &g),
                     Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map]),
                     Tab::Media => self.media.show(ui, &g),
                     Tab::Roll => {
@@ -607,6 +991,8 @@ impl eframe::App for App {
                 }
             });
         }
+        self.help_window(ui.ctx());
+        self.track(ui.input(|i| i.pointer.any_down()));
         self.state = State::Ready(g);
     }
 }

@@ -11,6 +11,9 @@ mod unity;
 
 use std::path::Path;
 
+/// Default window size.
+pub const WINDOW: [f32; 2] = [1200.0, 800.0];
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [cmd, dir] = &args[..] {
@@ -27,7 +30,7 @@ fn main() -> eframe::Result {
         }
     }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default().with_title("phasmo").with_inner_size([980.0, 720.0]).with_min_inner_size([300.0, 220.0]),
+        viewport: eframe::egui::ViewportBuilder::default().with_title("phasmo").with_inner_size(WINDOW).with_min_inner_size([300.0, 220.0]),
         ..Default::default()
     };
     eframe::run_native("phasmo", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
