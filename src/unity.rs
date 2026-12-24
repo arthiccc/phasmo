@@ -1,0 +1,171 @@
+//! Minimal reader for Unity serialized files (format 22+, little endian data).
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
+
+pub const MONO_BEHAVIOUR: i32 = 114;
+pub const MONO_SCRIPT: i32 = 115;
+
+pub struct Object {
+    pub path_id: i64,
+    pub offset: u64,
+    pub size: u32,
+    pub class_id: i32,
+}
+
+pub struct SerializedFile {
+    file: File,
+    pub objects: Vec<Object>,
+    /// File names referenced by file id 1, 2, 3...
+    pub externals: Vec<String>,
+}
+
+fn bad(msg: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg)
+}
+
+pub struct Cursor<'a> {
+    pub data: &'a [u8],
+    pub pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0 }
+    }
+    pub fn take(&mut self, n: usize) -> io::Result<&'a [u8]> {
+        let end = self.pos.checked_add(n).ok_or_else(|| bad("overflow"))?;
+        let out = self.data.get(self.pos..end).ok_or_else(|| bad("unexpected end of data"))?;
+        self.pos = end;
+        Ok(out)
+    }
+    pub fn u8(&mut self) -> io::Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+    pub fn i16(&mut self) -> io::Result<i16> {
+        Ok(i16::from_le_bytes(self.take(2)?.try_into().unwrap()))
+    }
+    pub fn i32(&mut self) -> io::Result<i32> {
+        Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    pub fn i64(&mut self) -> io::Result<i64> {
+        Ok(i64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+    pub fn count(&mut self) -> io::Result<usize> {
+        usize::try_from(self.i32()?).map_err(|_| bad("negative count"))
+    }
+    pub fn align(&mut self) {
+        self.pos = (self.pos + 3) & !3;
+    }
+    pub fn cstr(&mut self) -> io::Result<String> {
+        let rest = self.data.get(self.pos..).ok_or_else(|| bad("unexpected end of data"))?;
+        let n = rest.iter().position(|&b| b == 0).ok_or_else(|| bad("unterminated string"))?;
+        self.pos += n + 1;
+        Ok(String::from_utf8_lossy(&rest[..n]).into_owned())
+    }
+    /// Length prefixed, 4 byte aligned string.
+    pub fn string(&mut self) -> io::Result<String> {
+        let n = self.count()?;
+        let s = String::from_utf8_lossy(self.take(n)?).into_owned();
+        self.align();
+        Ok(s)
+    }
+}
+
+/// Reads one type entry and returns its class id.
+fn read_type(c: &mut Cursor, trees: bool, is_ref: bool) -> io::Result<i32> {
+    let class_id = c.i32()?;
+    c.u8()?; // stripped
+    let script_index = c.i16()?;
+    if (is_ref && script_index >= 0) || class_id == MONO_BEHAVIOUR {
+        c.take(16)?;
+    }
+    c.take(16)?;
+    if trees {
+        let nodes = c.count()?;
+        let strings = c.count()?;
+        c.take(nodes.checked_mul(32).ok_or_else(|| bad("overflow"))?)?;
+        c.take(strings)?;
+        if is_ref {
+            c.cstr()?;
+            c.cstr()?;
+            c.cstr()?;
+        } else {
+            let deps = c.count()?;
+            c.take(deps.checked_mul(4).ok_or_else(|| bad("overflow"))?)?;
+        }
+    }
+    Ok(class_id)
+}
+
+impl SerializedFile {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        let mut h = [0u8; 48];
+        file.read_exact(&mut h)?;
+        let version = u32::from_be_bytes(h[8..12].try_into().unwrap());
+        if !(22..100).contains(&version) {
+            return Err(bad("not a supported Unity file"));
+        }
+        if h[16] != 0 {
+            return Err(bad("big endian file"));
+        }
+        let meta_size = u32::from_be_bytes(h[20..24].try_into().unwrap()) as u64;
+        let data_offset = u64::from_be_bytes(h[32..40].try_into().unwrap());
+        if meta_size + 48 > len {
+            return Err(bad("truncated file"));
+        }
+        let mut meta = vec![0; meta_size as usize];
+        file.read_exact(&mut meta)?;
+
+        // Alignment is relative to the file, and the 48 byte header keeps it unchanged.
+        let mut c = Cursor::new(&meta);
+        c.cstr()?; // Unity version
+        c.i32()?; // platform
+        let trees = c.u8()? != 0;
+        let n = c.count()?;
+        let mut types = Vec::new();
+        for _ in 0..n {
+            types.push(read_type(&mut c, trees, false)?);
+        }
+        let n = c.count()?;
+        let mut objects = Vec::new();
+        for _ in 0..n {
+            c.align();
+            let path_id = c.i64()?;
+            let offset = data_offset + c.i64()? as u64;
+            let size = c.i32()? as u32;
+            let class_id = *types.get(c.count()?).ok_or_else(|| bad("bad type index"))?;
+            objects.push(Object { path_id, offset, size, class_id });
+        }
+        let n = c.count()?;
+        for _ in 0..n {
+            c.i32()?;
+            c.align();
+            c.i64()?;
+        }
+        let n = c.count()?;
+        let mut externals = Vec::new();
+        for _ in 0..n {
+            c.cstr()?;
+            c.take(20)?;
+            externals.push(c.cstr()?);
+        }
+        Ok(Self { file, objects, externals })
+    }
+
+    pub fn read(&mut self, offset: u64, size: usize) -> io::Result<Vec<u8>> {
+        self.file.seek(SeekFrom::Start(offset))?;
+        let mut out = vec![0; size];
+        self.file.read_exact(&mut out)?;
+        Ok(out)
+    }
+}
+
+/// The script reference (file id, path id) of a MonoBehaviour.
+pub fn script_ref(data: &[u8]) -> Option<(i32, i64)> {
+    let mut c = Cursor::new(data);
+    c.take(16).ok()?;
+    Some((c.i32().ok()?, c.i64().ok()?))
+}

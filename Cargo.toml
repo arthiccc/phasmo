@@ -1,0 +1,12 @@
+[package]
+name = "phasmo"
+version = "0.0.1"
+edition = "2021"
+description = "Offline Phasmophobia companion that reads your own game files"
+
+[dependencies]
+flate2 = "1"
+
+[profile.release]
+strip = true
+lto = true
