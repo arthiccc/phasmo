@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --release --locked
+      - run: cargo test --release --locked -- --nocapture
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
         with:

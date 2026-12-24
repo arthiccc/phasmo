@@ -1,4 +1,5 @@
 //! Everything the app shows that is stored as data in the installed game.
+use crate::collect::{self, Item};
 use crate::unity::{Cursor, SerializedFile, BUILD_SETTINGS, MONO_BEHAVIOUR, MONO_SCRIPT, PLAYER_SETTINGS, TEXT_ASSET};
 use std::collections::HashMap;
 use std::error::Error;
@@ -6,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-type Res<T> = Result<T, Box<dyn Error>>;
+pub type Res<T> = Result<T, Box<dyn Error>>;
 
 /// Game order, ids 1 to 7.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,8 +94,33 @@ pub struct Game {
     pub maps: Vec<Map>,
     pub media: Vec<Media>,
     pub equipment: Vec<String>,
+    /// Everything the game listens for.
+    pub phrases: Vec<Phrase>,
+    pub items: Vec<Item>,
     pub data: PathBuf,
     pub scripts: Arc<HashMap<i64, String>>,
+}
+
+#[derive(Clone, Debug)]
+/// Something a player can say to the ghost.
+pub struct Phrase {
+    /// 0 ghost commands, 1 Spirit Box, 2 Ouija Board, 3 Monkey Paw.
+    pub group: usize,
+    pub text: String,
+}
+
+/// These are in the table, but the game's code never uses them.
+const UNUSED: [&str; 4] = ["Ouija_Close3", "Ouija_Close4", "Ouija_Close5", "Wish_More"];
+
+fn phrases(text: &HashMap<String, String>) -> Vec<Phrase> {
+    let mut found: Vec<(usize, &str, &str)> = text.iter().filter(|(k, _)| !UNUSED.contains(&k.as_str())).filter_map(|(k, v)| {
+        let group = if k.starts_with("Phrase_") { 0 } else if k.starts_with("Q_") { 1 } else if k.starts_with("Ouija_") { 2 }
+            else if k.starts_with("Wish_") || k == "VoiceRecognition_WeatherWind" { 3 } else { return None };
+        Some((group, k.as_str(), v.as_str()))
+    }).collect();
+    found.sort_unstable();
+    // One entry can hold several ways to say it.
+    found.into_iter().flat_map(|(group, _, v)| v.split('@').map(move |t| Phrase { group, text: t.trim().to_owned() })).collect()
 }
 
 /// path id -> class name for every script the game defines.
@@ -290,6 +316,11 @@ pub fn load(dir: &Path) -> Res<Game> {
     found.sort_by(|a, b| b.unique.cmp(&a.unique).then(a.name.cmp(&b.name)));
     let equipment = EQUIPMENT.iter().filter_map(|k| text.get(&format!("Equipment_{k}")).cloned()).collect();
 
+    let phrases = phrases(&text);
+    let mut items = collect::items(&text);
+    // Nothing else needs the lobby, so the app also works without it.
+    items.extend(collect::lobby(&data, &names).unwrap_or_default());
+
     let scenes = scenes(&data)?;
     let mut maps = Vec::new();
     for raw in objects(&mut res, &names, "Map")? {
@@ -309,7 +340,7 @@ pub fn load(dir: &Path) -> Res<Game> {
     if ghosts.is_empty() || maps.is_empty() || difficulties.is_empty() {
         return Err("the game files were readable but ghost, map or difficulty data is missing".into());
     }
-    Ok(Game { version: version(&data)?, ghosts, difficulties, maps, media: found, equipment, data, scripts: Arc::new(names) })
+    Ok(Game { version: version(&data)?, ghosts, difficulties, maps, media: found, equipment, phrases, items, data, scripts: Arc::new(names) })
 }
 
 

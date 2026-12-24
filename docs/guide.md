@@ -212,6 +212,65 @@ Open the Map tab and pick D.O.T.S, Camera, Book or Crucifix next to "Best spot f
 - Wall spots are only on parts that are solid in the level files, so not on windows.
 - Long trips are not simulated. How often it goes back to its room is my guess.
 
+## How the ghost decides
+
+All of this is read from the game's code (0.21.1.0).
+
+**One decision at a time**
+
+- The ghost stands idle for 2 to 6 s, picks one thing, does it, and stands idle again. No player input is needed.
+- How active it is depends on average sanity. Alone you get 15 points extra, as if sanity was 15% lower.
+- Professional and harder have the lowest activity setting. At 100% sanity a solo player gets an active turn about 1 in 16 times, at 50% about 1 in 4. Amateur is about a third higher. The other turns are mostly walking, with a few small interactions.
+- A Yokai with people talking in its room and an Oni with people within 6 m get 30 points extra.
+- A Shade gets far fewer active turns, and none of its events or abilities with someone in the room.
+
+**When it hunts**
+
+- At each decision, if average sanity is low enough for that ghost: a 1 in 10 chance to hunt. If sanity is 25 points below its limit: 1 in 6. For a normal ghost that is 50% and 25%.
+- So being just under 50% is not an instant hunt. Being under 25% is much worse.
+
+**Evidence chances**
+
+- EMF: if EMF 5 is one of its evidences and the difficulty does not hide it, every interaction has a 1 in 3 chance to be a 5. Three normal readings in a row still happen 3 in 10 times, so do not rule it out early.
+- Writing: the ghost tries a book in reach only every 45 to 90 s. A try works 51%, 67% or 76% of the time for tier 1, 2, 3. A Shade never writes with someone in its room.
+- Spirit Box: every question has a 60%, 70% or 80% chance for tier 1, 2, 3. You have to be in its favourite room, within 5 m of the box, and the box within its range of the ghost. All lights in the room off, unless the breaker is off. If the ghost only answers people who are alone, just one person may be in the room.
+- Ultraviolet: always leaves a print, only the Obake misses 25%. On Apocalypse III it is 25% for all. Prints last 120 s, 60 s on Insanity and Apocalypse I and II, 15 s on Apocalypse III.
+
+**Freezing**
+
+- The ghost's room cools down by 0.1 degrees per second to a limit that depends on the weather, then by 0.033 per second.
+- Without Freezing as evidence it stops at 1 degree. Below 0 is always Freezing.
+- With the breaker on, other rooms warm up by 0.025 per second to 20. So with power the ghost's room stands out more and more.
+
+| Weather | Rooms start at (breaker off) | Time to 0 degrees |
+|---|---|---|
+| Snow | 5 | 1:51 |
+| Rain, wind | 8 | 3:02 |
+| Clear, fog, Blood Moon | 13 | 4:52 |
+| Sunrise | 16 | 6:03 |
+
+- If the breaker was on from the start, most rooms begin at 20 and it takes 1 to 2.5 minutes longer.
+
+**Breaker**
+
+- When it goes for the breaker and it is on, it always turns it off. When it is off, it turns it on 1 in 5 times.
+- A ghost that turns it off is not a Jinn. A ghost that turns it on is not a Hantu. The Hantu goes for it twice as often.
+
+## Zero evidence
+
+The rules are from the game files. The order is advice, based on what experienced players do. It has not been tested in matches.
+
+- Trip 1, light: parabolic microphone, crucifix, incense. Find the room and survive.
+- Look for orbs once. The Mimic shows them even with zero evidence.
+- Put salt in the doorway. Stepped in: not a Wraith.
+- Use every hunt. Tap footsteps with F4. Very fast from far away and very slow up close is a Deogen, 1 m/s until it sees you is a Revenant.
+- Watch it blink. Slow blinking is a Phantom, fast is an Oni or a Deogen.
+- After a hunt you have 25 s. Fetch things then. A Demon only gives you 20 s.
+- Smudge it, then watch the timer. A hunt between 60 and 90 s is a Demon. Nothing for 180 s points to a Spirit.
+- Smudge it in a hunt. Blind for 7 s instead of 5 is a Moroi.
+- Note who touches the breaker, and whether it ever turns a light on (then it is not a Mare).
+- Write down the sanity of the first hunt in the app. Above 50% leaves only a few ghosts.
+
 ## Ghosts that change with team size
 
 - **Banshee**: alone it is always after you. In a team its hunts follow one player's sanity, so a full average does not protect you.

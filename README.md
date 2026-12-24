@@ -26,13 +26,19 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **footsteps:** tap along to get the m/s, or play steps at any speed to compare. calibrate it once first
 - **media money:** what each photo, video and sound pays by tier
 - **random:** picks a map or items for u
-- **team guide:** what to grab each trip w/ 3 slots, solo to squad, so u walk less. plus how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
+- **speech:** everything the game listens for (spirit box, ouija board, monkey paw, ghost commands), read from ur files. how to say each word, w/ indonesian spelling + the usual accent mistakes. windows can read it to u, and a mic check shows what it understood
+- **collection:** checklist of every id card, badge, achievement, charm, event trophy + lobby piece in ur game version, w/ how to get it and whether its tied to an event
+- **team guide:** what to grab each trip w/ 3 slots, solo to squad, so u walk less. also how the ghost decides things, evidence chances and a zero evidence list. plus how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
 
 ![narrowed down to a few ghosts w/ the timers running](docs/narrow.png)
 
 ![best d.o.t.s spot in every room, green is one spot that covers two rooms](docs/placement.png)
 
 (drawn from the level data on a test copy. w/ ur install it's on the game's own map picture)
+
+![every phrase the game listens for, with how to say it](docs/speech.png)
+
+![checklist of id cards](docs/collection.png)
 
 ![team guide for solo](docs/guide.png)
 

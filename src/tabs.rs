@@ -710,7 +710,7 @@ impl GuideTab {
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             markdown(ui, section(TEAMS[self.team]), "team");
-            for title in ["Placement", "Ghosts that change with team size", "By difficulty", "Everyone"] {
+            for title in ["Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"] {
                 ui.add_space(10.0);
                 egui::CollapsingHeader::new(RichText::new(title).strong().size(16.0)).default_open(true)
                     .show(ui, |ui| markdown(ui, section(title), title));
@@ -727,7 +727,7 @@ mod tests {
 
     #[test]
     fn guide_sections_exist() {
-        for title in TEAMS.into_iter().chain(["Placement", "Ghosts that change with team size", "By difficulty", "Everyone"]) {
+        for title in TEAMS.into_iter().chain(["Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"]) {
             assert!(section(title).len() > 100, "{title}");
         }
     }

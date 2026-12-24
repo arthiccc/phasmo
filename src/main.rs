@@ -1,12 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod collect;
 mod dump;
 mod game;
 mod level;
 mod place;
 mod rules;
 mod sound;
+mod speech;
 mod tabs;
 mod unity;
 

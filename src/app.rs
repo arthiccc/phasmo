@@ -1,6 +1,8 @@
 use crate::game::{self, Evidence, Game};
 use crate::rules::{self, Mark};
 use crate::sound::Sound;
+use crate::collect::CollectTab;
+use crate::speech::SpeechTab;
 use crate::tabs::{GuideTab, MapTab, MediaTab, RollTab};
 use eframe::egui::{self, Align2, Color32, FontId, Key, RichText, Ui, Vec2};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
@@ -41,6 +43,8 @@ enum Tab {
     Map,
     Media,
     Roll,
+    Speech,
+    Collect,
     Guide,
 }
 
@@ -85,7 +89,7 @@ fn hotkeys() -> Vec<(HotKey, Pressed)> {
     out
 }
 
-const TABS: [(Tab, &str); 5] = [(Tab::Ghosts, "Ghosts"), (Tab::Map, "Map"), (Tab::Media, "Media money"), (Tab::Roll, "Random"), (Tab::Guide, "Team guide")];
+const TABS: [(Tab, &str); 7] = [(Tab::Ghosts, "Ghosts"), (Tab::Map, "Map"), (Tab::Media, "Media money"), (Tab::Roll, "Random"), (Tab::Speech, "Speech"), (Tab::Collect, "Collection"), (Tab::Guide, "Team guide")];
 
 const HELP: [(&str, &[(&str, &str)]); 4] = [
     ("Anywhere, also while you play", &[
@@ -210,6 +214,8 @@ pub struct App {
     map_tab: MapTab,
     media: MediaTab,
     roll: RollTab,
+    speech: SpeechTab,
+    collect: CollectTab,
     guide: GuideTab,
     sound: Sound,
     muted: bool,
@@ -227,8 +233,21 @@ fn start_load(dir: &str, ctx: &egui::Context) -> State {
     State::Loading(rx)
 }
 
+/// The built-in font has no phonetic letters, so the system's own font fills in.
+fn fallback_font(ctx: &egui::Context) {
+    let found = ["C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].iter().find_map(|p| std::fs::read(p).ok());
+    let Some(raw) = found else { return };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("system".into(), std::sync::Arc::new(egui::FontData::from_owned(raw)));
+    for family in fonts.families.values_mut() {
+        family.push("system".into());
+    }
+    ctx.set_fonts(fonts);
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Self {
+        fallback_font(&cc.egui_ctx);
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         let get = |k| cc.storage.and_then(|s| s.get_string(k));
         let dir = std::env::args().nth(1).or_else(|| get("dir")).unwrap_or_else(|| DEFAULT_DIR.into());
@@ -280,6 +299,8 @@ impl App {
             map_tab: MapTab::default(),
             media: MediaTab::default(),
             roll: RollTab::default(),
+            speech: SpeechTab::default(),
+            collect: CollectTab::load(&get("collected").unwrap_or_default()),
             guide: GuideTab::default(),
             sound: Sound::new(),
             muted: get("muted").is_some_and(|s| s == "true"),
@@ -980,6 +1001,7 @@ impl eframe::App for App {
         storage.set_string("dir", self.dir.clone());
         storage.set_string("difficulty", self.difficulty.to_string());
         storage.set_string("map", self.map.to_string());
+        storage.set_string("collected", self.collect.saved());
         storage.set_string("muted", self.muted.to_string());
         if let Some(b) = self.step_base {
             storage.set_string("step_base", b.to_string());
@@ -1037,6 +1059,8 @@ impl eframe::App for App {
                     Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map]),
                     Tab::Media => self.media.show(ui, &g),
                     Tab::Guide => self.guide.show(ui, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon),
+                    Tab::Collect => self.collect.show(ui, &g.items),
+                    Tab::Speech => self.speech.show(ui, &g.phrases),
                     Tab::Roll => {
                         if let Some(m) = self.roll.show(ui, &g) {
                             self.map = m;
