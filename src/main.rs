@@ -9,7 +9,9 @@ mod dump;
 mod ear;
 mod find;
 mod game;
+mod gear;
 mod level;
+mod photo;
 mod place;
 mod plain;
 mod rules;
@@ -84,6 +86,12 @@ fn check(dir: &Path) {
         println!("{set}: {good} pictures, {bare} without{}", bad.iter().map(|b| format!("\n  {b}")).collect::<String>());
     }
     voice::check(&g.data, &g.scripts);
+    photo::check(&g.data);
+    println!("board: {} side objectives, ghost {:?}, bone {:?}", g.board.side.len(), g.board.ghost, g.board.bone);
+    match &g.store {
+        Ok(items) => items.iter().for_each(|i| println!("store: {} {:?}", i.name, i.tiers.iter().map(|t| (t.tier, t.level, t.upgrade, t.cost, t.features.len())).collect::<Vec<_>>())),
+        Err(e) => println!("store: failed: {e}"),
+    }
     for m in &g.maps {
         println!("{}: level {:?}", m.name, m.level);
         let Some(level) = m.level else { continue };

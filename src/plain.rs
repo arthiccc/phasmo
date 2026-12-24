@@ -89,6 +89,24 @@ pub fn tell(ghost: i32) -> &'static str {
     }
 }
 
+/// Where its clue can fool you.
+pub fn careful(ghost: i32) -> Option<&'static str> {
+    Some(match ghost {
+        id::OBAKE => "Six fingers is luck, not a sure thing. Only 1 in 6 of its prints has them, the other 5 look normal. Sometimes it leaves no print at all. So normal prints do not rule it out: check many of them.",
+        id::BANSHEE => "The scream is luck. Only 1 in 3 of its whispers is the scream, the others sound like any ghost. No scream yet does not rule it out.",
+        id::DEOGEN => "The breathing is luck. You must be within 1 m of the ghost when you ask, and even then it is only 1 in 3.",
+        id::WRAITH => "An angry Gallu leaves no salt footprint either.",
+        id::GALLU => "Only while it is angry. When calm it leaves footprints like any ghost, and a Wraith never does.",
+        id::GORYO => "You see nothing while someone is in its room. Leave a camera on the D.O.T.S and watch from outside.",
+        id::HANTU => "The breath only shows in a hunt while the breaker is off.",
+        id::JINN => "The breaker being on proves nothing. Only a ghost that turns it off itself rules out the Jinn.",
+        id::MARE => "A ghost that turns lights off proves nothing, they all do. Only one that turns a light on rules out the Mare.",
+        id::MIMIC => "It copies other ghosts, their clues too. Any ghost with Ghost Orb as a fourth evidence is The Mimic.",
+        id::DEMON => "The very early hunt is luck. A game without one does not rule it out.",
+        _ => return None,
+    })
+}
+
 /// How to tell it is this one when the difficulty shows no evidence: what to do, and what it must do then.
 pub fn zero(ghost: i32) -> &'static [&'static str] {
     match ghost {
@@ -188,6 +206,7 @@ mod tests {
 
     #[test]
     fn words_for_numbers() {
+        assert!(careful(id::OBAKE).unwrap().contains("1 in 6"));
         assert!(speed(id::SPIRIT).starts_with("Normal speed, like"));
         assert!(speed(id::REVENANT).contains("sometimes fast"));
         assert!(speed(id::ASWANG).contains("slower"));

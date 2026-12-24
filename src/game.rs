@@ -1,4 +1,5 @@
 //! Everything the app shows that is stored as data in the installed game.
+use crate::gear;
 use crate::collect::{self, Item};
 use crate::unity::{Cursor, SerializedFile, BUILD_SETTINGS, MONO_BEHAVIOUR, MONO_SCRIPT, PLAYER_SETTINGS, TEXT_ASSET};
 use std::collections::HashMap;
@@ -97,6 +98,8 @@ pub struct Game {
     /// Everything the game listens for.
     pub phrases: Vec<Phrase>,
     pub items: Vec<Item>,
+    pub board: gear::Board,
+    pub store: Result<Vec<gear::Item>, String>,
     pub data: PathBuf,
     pub scripts: Arc<HashMap<i64, String>>,
 }
@@ -335,6 +338,13 @@ pub fn load(dir: &Path) -> Res<Game> {
     }
     maps.sort_by(|a, b| a.name.cmp(&b.name));
 
+    // These two are extras, so the app also works without them.
+    let board = gear::board(&data, &names, &maps, &text).unwrap_or_else(|e| {
+        eprintln!("no objectives: {e}");
+        Default::default()
+    });
+    let store = gear::store(&data, &names, &text).map_err(|e| e.to_string());
+
     // The main menu's own file holds the standard presets.
     let mut menu = SerializedFile::open(&data.join("sharedassets2.assets"))?;
     let mut difficulties = Vec::new();
@@ -347,7 +357,7 @@ pub fn load(dir: &Path) -> Res<Game> {
     if ghosts.is_empty() || maps.is_empty() || difficulties.is_empty() {
         return Err("the game files were readable but ghost, map or difficulty data is missing".into());
     }
-    Ok(Game { version: version(&data)?, ghosts, difficulties, maps, media: found, equipment, phrases, items, data, scripts: Arc::new(names) })
+    Ok(Game { version: version(&data)?, ghosts, difficulties, maps, media: found, equipment, phrases, items, board, store, data, scripts: Arc::new(names) })
 }
 
 

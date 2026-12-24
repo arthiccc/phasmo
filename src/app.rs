@@ -4,6 +4,8 @@ use crate::plain;
 use crate::rules::{self, Mark};
 use crate::sound::Sound;
 use crate::voice::Voices;
+use crate::gear::{BoardTab, StoreTab};
+use crate::photo::{self, Album, Key as Shot};
 use crate::collect::CollectTab;
 use crate::speech::SpeechTab;
 use crate::tabs::{GuideTab, MapTab, MediaTab, RollTab};
@@ -43,6 +45,8 @@ enum Action {
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Ghosts,
+    Board,
+    Store,
     Map,
     Media,
     Roll,
@@ -92,7 +96,7 @@ fn hotkeys() -> Vec<(HotKey, Pressed)> {
     out
 }
 
-const TABS: [(Tab, &str); 7] = [(Tab::Ghosts, "Ghosts"), (Tab::Map, "Map"), (Tab::Media, "Media money"), (Tab::Roll, "Random"), (Tab::Speech, "Speech"), (Tab::Collect, "Collection"), (Tab::Guide, "Team guide")];
+const TABS: [(Tab, &str); 9] = [(Tab::Ghosts, "Ghosts"), (Tab::Board, "Objectives"), (Tab::Map, "Map"), (Tab::Store, "Store"), (Tab::Media, "Media money"), (Tab::Roll, "Random"), (Tab::Speech, "Speech"), (Tab::Collect, "Collection"), (Tab::Guide, "Team guide")];
 
 const HELP: [(&str, &[(&str, &str)]); 5] = [
     ("Anywhere, also while you play", &[
@@ -223,6 +227,11 @@ pub struct App {
     guide: GuideTab,
     sound: Sound,
     voices: Voices,
+    album: Album,
+    board: BoardTab,
+    store: StoreTab,
+    /// The player's own level, 0 if not told.
+    level: i32,
     muted: bool,
     /// When the sounds were last checked against the timers.
     checked: Instant,
@@ -351,6 +360,10 @@ impl App {
             guide: GuideTab::default(),
             sound: Sound::new(),
             voices: Voices::default(),
+            album: Album::default(),
+            board: BoardTab::default(),
+            store: StoreTab::default(),
+            level: get("level").and_then(|s| s.parse().ok()).unwrap_or(0),
             muted: get("muted").is_some_and(|s| s == "true"),
             checked: Instant::now(),
         }
@@ -388,6 +401,7 @@ impl App {
                 self.alone = false;
                 self.start = None;
                 self.media.clear();
+                self.board.clear();
                 (self.smudge, self.hunt, self.cooldown) = (None, None, None);
                 self.taps.clear();
                 (self.blood_moon, self.cursed) = (false, false);
@@ -818,6 +832,11 @@ impl App {
         });
         ui.scope(|ui| self.timers(ui, g));
         ui.add_space(6.0);
+        if !self.board.picked.is_empty() {
+            ui.strong("Objectives");
+            self.board.ticks(ui, &g.board);
+            ui.add_space(6.0);
+        }
         egui::CollapsingHeader::new(RichText::new("Footsteps").strong()).id_salt("steps").default_open(true).show(ui, |ui| {
             self.steps(ui, rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon));
         });
@@ -920,7 +939,9 @@ impl App {
         let wide = ui.available_width() > 620.0;
         let height = ui.available_height();
         if wide {
-            let half = (ui.available_width() * 0.57).min(960.0);
+            // Wide enough for the whole last column, once there is room for it next to the page.
+            let all = ui.available_width();
+            let half = (all * 0.57).max(if all > 1250.0 { 850.0 } else { 0.0 }).min(960.0);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(half, height), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width(half);
@@ -953,7 +974,7 @@ impl App {
         let sight_at = hunt_at + 84.0;
         let smudge_at = sight_at + 70.0;
         let tell_at = smudge_at + 62.0;
-        let (sight, smudge, tell) = (width >= smudge_at, width >= tell_at, width >= tell_at + 150.0);
+        let (sight, smudge, tell) = (width >= smudge_at, width >= tell_at, width >= tell_at + 270.0);
         let areas = [
             (Some(Sort::Name), "Ghost", 0.0, CHIPS, true, "Click to sort"),
             (Some(Sort::Speed), "m/s", speed_at, hunt_at, true, "How fast it is when it hunts. Click to sort"),
@@ -1071,6 +1092,11 @@ impl App {
                 });
             });
         }
+        let examples: Vec<_> = x.evidence.into_iter().filter(|e| shown > 0 && self.marks[*e as usize - 1] == Mark::Unknown).filter_map(|e| Some((photo::example(e)?, e.name()))).collect();
+        if !examples.is_empty() {
+            ui.add_space(4.0);
+            self.album.rows(ui, &g.data, &examples, 96.0);
+        }
         if x.id == rules::id::MIMIC {
             ui.label("Ghost Orb always shows too.");
         }
@@ -1085,6 +1111,25 @@ impl App {
             ui.label(format!("\u{2022} {line}"));
         }
         self.voices.buttons(ui, x.id, &g.data, &g.scripts);
+        if let Some(text) = plain::careful(x.id) {
+            ui.add_space(4.0);
+            egui::Frame::new().fill(AMBER.gamma_multiply(0.14)).corner_radius(5.0).inner_margin(8.0).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(AMBER, RichText::new("Careful:").strong());
+                    ui.label(text);
+                });
+            });
+        }
+        let prints = photo::of(x.id);
+        if !prints.is_empty() {
+            ui.add_space(4.0);
+            let prints: Vec<_> = prints.iter().map(|(name, about)| (Shot::Print(name), *about)).collect();
+            // Normal and special stay next to each other.
+            let each = if ui.available_width() > 430.0 { 4 } else { 2 };
+            for pair in prints.chunks(each) {
+                self.album.rows(ui, &g.data, pair, 84.0);
+            }
+        }
         head(ui, "When it hunts");
         ui.label(format!("\u{2022} {}", plain::danger(x.id)));
         ui.label(format!("\u{2022} {}", plain::speed(x.id)));
@@ -1150,6 +1195,10 @@ impl App {
         ui.add_space(6.0);
         ui.scope(|ui| self.timers(ui, g));
         ui.add_space(6.0);
+        if !self.board.picked.is_empty() {
+            self.board.ticks(ui, &g.board);
+            ui.add_space(6.0);
+        }
         let left = self.remaining(g);
         match left.len() {
             0 => { ui.label(RichText::new("No ghost fits").size(16.0).strong().color(RED)); }
@@ -1229,6 +1278,7 @@ impl eframe::App for App {
         storage.set_string("collected", self.collect.saved());
         storage.set_string("microphone", self.speech.wanted.clone());
         storage.set_string("lines", self.speech.lines());
+        storage.set_string("level", self.level.to_string());
         storage.set_string("muted", self.muted.to_string());
         if let Some(b) = self.step_base {
             storage.set_string("step_base", b.to_string());
@@ -1287,6 +1337,8 @@ impl eframe::App for App {
                 match self.tab {
                     Tab::Ghosts => self.ghosts(ui, &g),
                     Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map]),
+                    Tab::Board => self.board.show(ui, &g.board, &g.maps[self.map], &mut self.level),
+                    Tab::Store => self.store.show(ui, &g, &mut self.level, &mut self.album),
                     Tab::Media => self.media.show(ui, &g),
                     Tab::Guide => self.guide.show(ui, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon),
                     Tab::Collect => self.collect.show(ui, &g.items, &g.data),
