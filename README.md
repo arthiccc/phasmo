@@ -18,6 +18,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 
 - **ghosts:** click an evidence (or press its key) and the list shrinks, also on difficulties that hide some. right click or the cross = its not that one. the small number = ghosts left if u find it
 - **one page per ghost:** in plain words, what to find and how, how to spot it, what it does in a hunt, how to stay safe, and how to recognise it w/ 0 evidence. the exact numbers + journal text fold out below
+- **search:** type whatever u know. `wrath` finds Wraith, `2.5` or `>2` = speed, `60%` = who hunts that early, `orb dots` or `box no emf` = evidence, `salt` or `candle` = clue. mix them, typos are ok, best match first
 - **hunt sanity:** it hunted at 65%? everything that can't is gone
 - **maps:** the game's own maps, floor by floor, w/ every possible breaker + cursed item spot, hiding spots, closets, keys, sinks, light switches, room names. restricted contracts too
 - **where to put stuff:** the best D.O.T.S, tripod, book + crucifix spot for every room + hallway. it plays out how the ghost walks, w/ the game's own movement rules, real walls, furniture and item ranges, and shows how often each spot catches it. D.O.T.S on walls or on the floor, plus one spot that covers two rooms when there is one
@@ -70,7 +71,7 @@ the F keys also work while u hold shift to run. they dont clash w/ the game's de
 | `Shift+A` `Shift+D` on the map | tier, then d.o.t.s 3 on the floor |
 | `Ctrl+A` `Ctrl+D` | previous / next map |
 | `Ctrl+S` `Ctrl+W` | easier / harder difficulty |
-| `X` | search names + abilities, enter picks the first |
+| `X` | search names, speed, evidence, clues. enter picks the first |
 | `C` | small window on top |
 | `W` `S` `F` `R` on speech | pick a line, mic on/off, hear it |
 | `Esc` | close the large picture, clear the search, or show the shortcuts |

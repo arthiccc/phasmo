@@ -7,6 +7,7 @@ mod collect;
 mod dump;
 #[cfg(windows)]
 mod ear;
+mod find;
 mod game;
 mod level;
 mod place;

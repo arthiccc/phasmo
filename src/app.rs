@@ -1,3 +1,4 @@
+use crate::find;
 use crate::game::{self, Evidence, Game};
 use crate::plain;
 use crate::rules::{self, Mark};
@@ -109,7 +110,7 @@ const HELP: [(&str, &[(&str, &str)]); 5] = [
         ("Ctrl+A / Ctrl+D", "previous / next map"),
         ("Ctrl+S / Ctrl+W", "easier / harder difficulty"),
         ("A", "undo, also after a reset"),
-        ("X", "search names and abilities"),
+        ("X", "search: name, speed, sanity, evidence, clue"),
         ("C", "small window on top"),
         ("Esc", "clear the search, open or close this"),
         ("Ctrl + / Ctrl -", "bigger / smaller text"),
@@ -849,22 +850,25 @@ impl App {
 
     /// The remaining ghosts that match the search, in the chosen order.
     fn listed<'a>(&self, g: &'a Game) -> Vec<&'a game::Ghost> {
-        let find = self.search.trim().to_lowercase();
         let mut out = self.remaining(g);
-        out.retain(|x| x.name.to_lowercase().contains(&find) || rules::abilities(x.id).iter().any(|a| a.to_lowercase().contains(&find)));
         match self.sort {
             Sort::Name => {}
             Sort::Speed => out.sort_by(|a, b| rules::speed(b.id).max.total_cmp(&rules::speed(a.id).max)),
             Sort::Hunt => out.sort_by_key(|x| -rules::hunt(x.id).max),
         }
-        out
+        // Best match first, then the chosen order.
+        self.found(g, &out).list.into_iter().map(|i| out[i]).collect()
+    }
+
+    fn found(&self, g: &Game, list: &[&game::Ghost]) -> find::Found {
+        find::search(&self.search, list, rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon))
     }
 
     fn ghosts(&mut self, ui: &mut Ui, g: &Game) {
         let left = self.remaining(g).len();
         ui.horizontal_wrapped(|ui| {
             ui.heading(format!("{left} of {} ghosts", g.ghosts.len()));
-            let box_ = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("search  (X)").desired_width(150.0));
+            let box_ = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("name, speed, clue...  (X)").desired_width(190.0));
             if std::mem::take(&mut self.focus_search) {
                 box_.request_focus();
             }
@@ -889,8 +893,21 @@ impl App {
             });
         }
         let list = self.listed(g);
+        if !self.search.trim().is_empty() && !list.is_empty() {
+            let meaning = self.found(g, &self.remaining(g)).meaning;
+            if !meaning.is_empty() {
+                ui.colored_label(AMBER, format!("{}: {}", if list.len() == 1 { "1 ghost".to_owned() } else { format!("{} ghosts", list.len()) }, meaning));
+            }
+        }
         if list.is_empty() {
-            ui.colored_label(AMBER, if left == 0 { "Nothing fits. Check the evidence and the difficulty." } else { "No remaining ghost matches the search." });
+            // A ghost that exists but does not fit the evidence any more.
+            let all: Vec<_> = g.ghosts.iter().collect();
+            let gone = self.found(g, &all);
+            if let (true, [first, ..]) = (left > 0 && gone.meaning.is_empty() && !self.search.trim().is_empty(), &gone.list[..]) {
+                ui.colored_label(AMBER, format!("{} is out: it does not fit what you marked.", all[*first].name));
+                return;
+            }
+            ui.colored_label(AMBER, if left == 0 { "Nothing fits. Check the evidence and the difficulty." } else { "Nothing found. Try a name (typos are fine), a speed like 2.5, a sanity like 60%, an evidence like orb, or a clue like salt." });
             return;
         }
         // The page on the right always shows a ghost.
