@@ -1,6 +1,8 @@
 //! Everything the game listens for, how to say it, and Windows' own voice and speech recognition to practise with.
+use crate::ask::{self, KINDS};
 use crate::game::Phrase;
-use eframe::egui::{self, Color32, RichText, Ui, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Key, RichText, Sense, Stroke, Ui, Vec2};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -262,6 +264,11 @@ fn matched(phrase: &[String], heard: &[String]) -> Vec<bool> {
     out
 }
 
+/// Name under which a choice is saved.
+fn slot(kind: usize) -> String {
+    format!("{}/{}", KINDS[kind].group, KINDS[kind].name)
+}
+
 fn holds(heard: &str, phrase: &str) -> bool {
     let (heard, phrase) = (words(heard).join(" "), words(phrase).join(" "));
     !phrase.is_empty() && heard.contains(&phrase)
@@ -308,7 +315,7 @@ enum Mic {
 
 #[derive(Default)]
 pub struct SpeechTab {
-    group: Option<usize>,
+    group: usize,
     find: String,
     pick: usize,
     /// Windows, which also does all the talking.
@@ -319,6 +326,20 @@ pub struct SpeechTab {
     devices: Vec<String>,
     /// The microphone the player picked. Empty for Windows' default.
     pub wanted: String,
+    /// The wording the player picked for a kind.
+    mine: BTreeMap<String, String>,
+    /// Phrases the recogniser has accepted from this player.
+    done: BTreeSet<String>,
+    /// Something new was heard and still has to be judged.
+    fresh: bool,
+    /// Move on by itself after a phrase was accepted.
+    auto: bool,
+    next_at: Option<Instant>,
+    /// Shows the types that are not worth asking.
+    poor: bool,
+    scroll: bool,
+    /// Kinds that show all their wordings.
+    unfolded: BTreeSet<usize>,
     mic: Mic,
     mic_name: String,
     level: f32,
@@ -332,20 +353,36 @@ pub struct SpeechTab {
     trouble: Option<String>,
 }
 
+const BLUE: Color32 = Color32::from_rgb(120, 190, 255);
 const GREEN: Color32 = Color32::from_rgb(120, 230, 120);
 const ORANGE: Color32 = Color32::from_rgb(250, 170, 90);
 const NO_ENGLISH: &str = "In Windows settings open Time & language, Language, and add English (United States) with its speech option.";
 
 pub const GROUPS: [(&str, &str); 4] = [
     ("Ghost commands", "Say these near the ghost, no item needed."),
-    ("Spirit Box", "Within 5 m of a box that is on, in the ghost's room, lights off."),
-    ("Ouija Board", "While the board is in use. End with Goodbye."),
+    ("Spirit Box", "Any answer is the evidence, and every type has the same chance. So say one line again instead of looking for a new one."),
+    ("Ouija Board", "Every question takes sanity. If you have no more left than it costs, the board breaks and a hunt starts. End with Goodbye."),
     ("Monkey Paw", "While holding the paw. Each wish has a price."),
 ];
 
 impl SpeechTab {
-    pub fn load(microphone: String) -> Self {
-        Self { wanted: microphone, ..Default::default() }
+    pub fn load(microphone: String, saved: &str) -> Self {
+        let mut me = Self { wanted: microphone, group: 1, auto: true, ..Default::default() };
+        for l in saved.lines() {
+            match l.split_once('\t') {
+                Some(("+", t)) => { me.done.insert(t.to_owned()); }
+                Some(("auto", v)) => me.auto = v == "true",
+                Some((k, t)) => { me.mine.insert(k.to_owned(), t.to_owned()); }
+                None => {}
+            }
+        }
+        me
+    }
+
+    /// The player's own choices and progress, to be saved.
+    pub fn lines(&self) -> String {
+        let mine = self.mine.iter().map(|(k, t)| format!("{k}\t{t}"));
+        mine.chain(self.done.iter().map(|t| format!("+\t{t}"))).chain([format!("auto\t{}", self.auto)]).collect::<Vec<_>>().join("\n")
     }
 
     fn send(&mut self, ctx: &egui::Context, all: &[Phrase], data: &Path, engine: Engine, line: &str) -> bool {
@@ -465,6 +502,7 @@ impl SpeechTab {
                 Msg::Guess(g) => self.guess = Some(g),
                 Msg::Heard(text, sure, each) => {
                     self.guess = None;
+                    self.fresh = true;
                     self.last = Some(Try { pick: self.pick, engine, phrase: Some((text, sure, each)), free: (engine == Engine::Game).then(String::new) });
                 }
                 Msg::Unsure => {
@@ -505,36 +543,130 @@ impl SpeechTab {
         }
     }
 
+    /// The one line to say for a kind.
+    fn line(&self, all: &[Phrase], kind: usize) -> Option<usize> {
+        let find = |text: &str| all.iter().position(|p| p.group == KINDS[kind].group && ask::of(p) == Some(kind) && p.text.eq_ignore_ascii_case(text));
+        self.mine.get(&slot(kind)).and_then(|t| find(t)).or_else(|| find(KINDS[kind].best))
+            .or_else(|| all.iter().position(|p| ask::of(p) == Some(kind)))
+    }
+
     pub fn show(&mut self, ui: &mut Ui, all: &[Phrase], data: &Path) {
         self.take();
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.group, None, format!("All {}", all.len()));
-            for (i, g) in GROUPS.iter().enumerate() {
-                ui.selectable_value(&mut self.group, Some(i), g.0);
+        if std::mem::take(&mut self.fresh) {
+            if let (Some(t), Some(p)) = (&self.last, all.get(self.pick)) {
+                if t.pick == self.pick && t.right(&p.text) {
+                    self.done.insert(p.text.clone());
+                    self.next_at = self.auto.then(|| Instant::now() + Duration::from_millis(1600));
+                }
             }
-            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find a phrase").desired_width(150.0));
-        });
-        ui.label(RichText::new(self.group.map_or("The game looks for these exact phrases in what you say. A few words before or after are fine.", |g| GROUPS[g].1)).weak());
-        ui.separator();
-        let find = self.find.to_lowercase();
-        let rows: Vec<usize> = (0..all.len()).filter(|i| self.group.is_none_or(|g| g == all[*i].group) && all[*i].text.to_lowercase().contains(&find)).collect();
-        if !rows.contains(&self.pick) {
-            self.pick = rows.first().copied().unwrap_or(0);
         }
-        let half = ui.available_width() * 0.5;
+        let find = self.find.trim().to_lowercase();
+        ui.horizontal_wrapped(|ui| {
+            for (i, g) in GROUPS.iter().enumerate() {
+                if ui.selectable_label(self.group == i && find.is_empty(), RichText::new(g.0).size(15.0)).clicked() {
+                    self.group = i;
+                    self.find.clear();
+                }
+            }
+            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find in all").desired_width(150.0));
+        });
+        ui.add(egui::Label::new(RichText::new(if find.is_empty() { GROUPS[self.group].1 } else { "Everything that fits, from all four." }).weak()).wrap());
+        ui.separator();
+        // (kind, line to say, its phrases), in the order of the table. New phrases of a later game come last.
+        let mut kinds: Vec<(Option<usize>, Option<usize>, Vec<usize>)> = Vec::new();
+        for g in (0..GROUPS.len()).filter(|g| !find.is_empty() || self.group == *g) {
+            let mine: Vec<usize> = (0..all.len()).filter(|i| all[*i].group == g).collect();
+            let fits = |i: &usize| all[*i].text.to_lowercase().contains(&find);
+            for k in (0..KINDS.len()).filter(|k| KINDS[*k].group == g) {
+                let of: Vec<usize> = mine.iter().copied().filter(|i| ask::of(&all[*i]) == Some(k)).filter(fits).collect();
+                let line = if KINDS[k].best.is_empty() { None } else { self.line(all, k) };
+                if !of.is_empty() {
+                    kinds.push((Some(k), line, of));
+                }
+            }
+            let rest: Vec<usize> = mine.iter().copied().filter(|i| ask::of(&all[*i]).is_none()).filter(fits).collect();
+            if !rest.is_empty() {
+                kinds.push((None, None, rest));
+            }
+        }
+        let worth = |k: &Option<usize>| k.is_none_or(|k| KINDS[k].useful());
+        let lines: Vec<usize> = kinds.iter().filter(|k| worth(&k.0)).flat_map(|k| k.1.map_or(k.2.clone(), |l| vec![l])).collect();
+        let good = lines.iter().filter(|i| self.done.contains(&all[**i].text)).count();
+        // Types that are not worth asking go last, behind one button.
+        kinds.sort_by_key(|k| !worth(&k.0));
+        let poor = kinds.iter().filter(|k| !worth(&k.0)).count();
+        if find.is_empty() && !self.poor {
+            kinds.retain(|k| worth(&k.0));
+        }
+        // While searching everything that fits shows, else the line of each type and what is unfolded.
+        for (k, line, of) in &mut kinds {
+            if let (Some(k), Some(l), true) = (*k, *line, find.is_empty()) {
+                if self.unfolded.contains(&k) {
+                    of.retain(|i| *i != l);
+                    of.insert(0, l);
+                } else {
+                    *of = vec![l];
+                }
+            }
+        }
+        let rows: Vec<usize> = kinds.iter().flat_map(|k| k.2.iter().copied()).collect();
+        if !rows.contains(&self.pick) {
+            // Folding away the picked wording moves on to the line of its type.
+            let kind = all.get(self.pick).and_then(ask::of);
+            self.pick = kinds.iter().find(|k| kind.is_some() && k.0 == kind).map(|k| k.2[0]).or(rows.first().copied()).unwrap_or(0);
+        }
+        let at = rows.iter().position(|i| *i == self.pick).unwrap_or(0);
+        if !ui.ctx().text_edit_focused() {
+            let (up, down, mic, hear) = ui.input(|i| {
+                let on = |k| i.modifiers.is_none() && i.key_pressed(k);
+                (on(Key::W), on(Key::S), on(Key::F), on(Key::R))
+            });
+            if up || down {
+                self.go(rows.get(if down { at + 1 } else { at.saturating_sub(1) }).copied());
+            }
+            let ctx = ui.ctx().clone();
+            if mic {
+                self.switch(&ctx, all, data);
+            }
+            if let Some(p) = all.get(self.pick).filter(|_| hear && !self.talking) {
+                self.say(&ctx, all, data, format!("SAY\t0\t{}", p.text));
+            }
+        }
+        if let Some(t) = self.next_at {
+            if t <= Instant::now() {
+                self.next_at = None;
+                self.go(rows.get(at + 1).copied());
+            } else {
+                ui.ctx().request_repaint_after(t - Instant::now());
+            }
+        }
+        let half = (ui.available_width() * 0.48).clamp(200.0, 520.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(half);
+                if find.is_empty() {
+                    let part = good as f32 / lines.len().max(1) as f32;
+                    ui.add(egui::ProgressBar::new(part).text(format!("{good} of {} lines accepted from you", lines.len())).desired_height(16.0));
+                }
                 egui::ScrollArea::vertical().id_salt("phrases").auto_shrink(false).show(ui, |ui| {
-                    let mut group = usize::MAX;
-                    for i in &rows {
-                        if self.group.is_none() && all[*i].group != group {
-                            group = all[*i].group;
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    let mut told = false;
+                    for (kind, line, of) in &kinds {
+                        if !worth(kind) && !told && find.is_empty() {
+                            told = true;
                             ui.add_space(4.0);
-                            ui.strong(GROUPS[group].0);
+                            if ui.button(format!("Hide {poor} types not worth asking")).clicked() {
+                                self.poor = false;
+                            }
                         }
-                        if ui.selectable_label(self.pick == *i, &all[*i].text).clicked() {
-                            self.pick = *i;
+                        for i in of {
+                            self.card(ui, all, *i, *kind, line.is_none() || *line == Some(*i), find.is_empty());
+                        }
+                    }
+                    if poor > 0 && find.is_empty() && !told {
+                        ui.add_space(4.0);
+                        if ui.button(format!("Show {poor} types not worth asking")).clicked() {
+                            self.poor = true;
                         }
                     }
                     if rows.is_empty() {
@@ -550,6 +682,87 @@ impl SpeechTab {
                     }
                 });
             });
+        });
+    }
+
+    fn go(&mut self, to: Option<usize>) {
+        if let Some(i) = to.filter(|i| *i != self.pick) {
+            self.pick = i;
+            self.scroll = true;
+            self.next_at = None;
+        }
+    }
+
+    fn switch(&mut self, ctx: &egui::Context, all: &[Phrase], data: &Path) {
+        if self.mic == Mic::Off {
+            self.open(ctx, all, data);
+        } else {
+            self.leave();
+        }
+    }
+
+    /// One phrase in the list. The whole card can be clicked.
+    fn card(&mut self, ui: &mut Ui, all: &[Phrase], i: usize, kind: Option<usize>, main: bool, fold: bool) {
+        let (p, k) = (&all[i], kind.map(|k| &KINDS[k]));
+        let skip = k.is_some_and(|k| k.gives == ask::SKIP);
+        let more = kind.filter(|k| main && fold && !KINDS[*k].best.is_empty()).map_or(0, |k| all.iter().filter(|p| ask::of(p) == Some(k)).count() - 1);
+        let indent = if main { 0.0 } else { 18.0 };
+        let wide = ui.available_width() - 10.0 - indent;
+        let picked = self.pick == i;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(indent);
+            let about = k.filter(|_| main).map(|k| {
+                let mut job = egui::text::LayoutJob::default();
+                job.append(k.name, 0.0, egui::TextFormat::simple(FontId::proportional(12.5), if skip { Color32::GRAY } else { BLUE }));
+                job.append(k.gives, 8.0, egui::TextFormat::simple(FontId::proportional(12.5), if skip { ORANGE } else { ui.visuals().text_color() }));
+                job.wrap.max_width = wide - 38.0;
+                ui.painter().layout_job(job)
+            });
+            let tall = about.as_ref().map_or(28.0, |g| 37.0 + g.size().y);
+            let (area, touch) = ui.allocate_exact_size(Vec2::new(wide, tall), Sense::click());
+            if picked && std::mem::take(&mut self.scroll) {
+                ui.scroll_to_rect(area.expand(8.0), None);
+            }
+            let line = if picked { Stroke::new(2.0, BLUE) } else { ui.visuals().widgets.noninteractive.bg_stroke };
+            let fill = if touch.hovered() { ui.visuals().widgets.hovered.weak_bg_fill } else { ui.visuals().faint_bg_color };
+            ui.painter().rect(area, 6.0, fill, line, egui::StrokeKind::Inside);
+            let y = area.min.y + if main { 17.0 } else { 14.0 };
+            // A tick, drawn because not every font has one.
+            let c = egui::pos2(area.min.x + 16.0, y);
+            if self.done.contains(&p.text) {
+                ui.painter().line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(-1.0, 4.0)], Stroke::new(2.0, GREEN));
+                ui.painter().line_segment([c + Vec2::new(-1.0, 4.0), c + Vec2::new(6.0, -5.0)], Stroke::new(2.0, GREEN));
+            } else {
+                ui.painter().circle_stroke(c, 4.0, Stroke::new(1.0, Color32::GRAY));
+            }
+            let colour = if main && !skip { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+            ui.painter().text(egui::pos2(area.min.x + 30.0, y), Align2::LEFT_CENTER, &p.text, FontId::proportional(if main { 15.5 } else { 13.5 }), colour);
+            if let Some(g) = about {
+                ui.painter().galley(egui::pos2(area.min.x + 30.0, area.min.y + 29.0), g, Color32::WHITE);
+            }
+            let mut right = area.max.x - 8.0;
+            if let (Some(kind), 1..) = (kind, more) {
+                let open = self.unfolded.contains(&kind);
+                let text = if open { "less".to_owned() } else { format!("+{more} same") };
+                let g = ui.painter().layout_no_wrap(text, FontId::proportional(12.0), ui.visuals().text_color());
+                let b = egui::Rect::from_center_size(egui::pos2(right - g.size().x / 2.0 - 6.0, y), g.size() + Vec2::new(12.0, 6.0));
+                let hit = ui.interact(b, ui.scope_id().with(("more", i)), Sense::click()).on_hover_text("Other wordings with the same answer");
+                ui.painter().rect_filled(b, 4.0, if hit.hovered() { ui.visuals().widgets.hovered.bg_fill } else { ui.visuals().widgets.inactive.bg_fill });
+                ui.painter().galley(b.min + Vec2::new(6.0, 3.0), g, Color32::WHITE);
+                if hit.clicked() && !self.unfolded.remove(&kind) {
+                    self.unfolded.insert(kind);
+                }
+                right = b.min.x - 8.0;
+            }
+            if let Some(c) = k.filter(|_| main).and_then(|k| k.cost) {
+                let (text, colour) = if c == 0 { ("free".to_owned(), GREEN) } else { (format!("-{c} sanity"), if c >= 20 { ORANGE } else { Color32::GRAY }) };
+                ui.painter().text(egui::pos2(right, y), Align2::RIGHT_CENTER, text, FontId::proportional(12.0), colour);
+            }
+            if touch.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.pick = i;
+                self.next_at = None;
+            }
         });
     }
 
@@ -571,12 +784,20 @@ impl SpeechTab {
                 ui.label(RichText::new(w).size(24.0).color(c));
             }
         });
-        ui.label(RichText::new(spelled(&p.text)).size(18.0).color(Color32::from_rgb(120, 190, 255)));
+        ui.label(RichText::new(spelled(&p.text)).size(18.0).color(BLUE));
+        if let Some(k) = ask::of(p).filter(|k| !KINDS[*k].best.is_empty() && self.line(all, *k) != Some(self.pick)) {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!("Same answer as \"{}\".", self.line(all, k).map_or("", |i| &all[i].text)));
+                if ui.small_button("Make this my line").on_hover_text("For when the game understands you better with this wording").clicked() {
+                    self.mine.insert(slot(k), p.text.clone());
+                }
+            });
+        }
         let busy = self.talking;
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(!busy, |ui| {
-                if ui.button("Hear it").clicked() {
+                if ui.button("Hear it (R)").clicked() {
                     self.say(&ctx, all, data, format!("SAY\t0\t{}", p.text));
                 }
                 if ui.button("Slow").clicked() {
@@ -587,15 +808,16 @@ impl SpeechTab {
                 }
             });
             let at = rows.iter().position(|i| *i == self.pick).unwrap_or(0);
-            if ui.add_enabled(at > 0, egui::Button::new("Previous")).clicked() {
-                self.pick = rows[at - 1];
+            if ui.add_enabled(at > 0, egui::Button::new("Back (W)")).clicked() {
+                self.go(Some(rows[at - 1]));
             }
-            if ui.add_enabled(at + 1 < rows.len(), egui::Button::new("Next")).clicked() {
-                self.pick = rows[at + 1];
+            if ui.add_enabled(at + 1 < rows.len(), egui::Button::new("Next (S)")).clicked() {
+                self.go(Some(rows[at + 1]));
             }
         });
         ui.add_space(6.0);
         self.mic_box(ui, p, all, data);
+        self.mic_settings(ui, all, data);
         ui.add_space(6.0);
         egui::Grid::new("words").num_columns(4).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
             let mut seen = Vec::new();
@@ -626,12 +848,10 @@ impl SpeechTab {
         ui.label(RichText::new("CAPITALS = louder. ê = e in \"emas\", é = e in \"enak\", ii and uu = longer.").weak());
     }
 
-    /// The microphone: always shows whether it is open, whether sound comes in, and what was understood.
-    fn mic_box(&mut self, ui: &mut Ui, p: &Phrase, all: &[Phrase], data: &Path) {
-        let (green, orange) = (GREEN, ORANGE);
+    fn mic_settings(&mut self, ui: &mut Ui, all: &[Phrase], data: &Path) {
         let ctx = ui.ctx().clone();
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_width(ui.available_width());
+        ui.checkbox(&mut self.auto, "Go to the next line when this one is accepted");
+        egui::CollapsingHeader::new("Microphone settings").id_salt("mic settings").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Understood by");
                 let before = self.engine;
@@ -650,31 +870,7 @@ impl SpeechTab {
                     }
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                let text = if self.mic == Mic::Off { "Turn on microphone" } else { "Turn off microphone" };
-                if ui.add(egui::Button::new(RichText::new(text).size(16.0)).min_size(Vec2::new(170.0, 32.0))).clicked() {
-                    if self.mic == Mic::Off {
-                        self.open(&ctx, all, data);
-                    } else {
-                        self.leave();
-                    }
-                }
-                match self.mic {
-                    Mic::Off => { ui.weak("Then just speak. It keeps listening until you turn it off."); }
-                    Mic::Opening => {
-                        ui.spinner();
-                        ui.label("Starting, do not speak yet...");
-                    }
-                    Mic::On if self.talking => { ui.weak("Paused while the sound plays"); }
-                    Mic::On => { ui.colored_label(green, format!("Listening. Say: {}", p.text)); }
-                }
-            });
             if self.mic == Mic::On {
-                ctx.request_repaint_after(Duration::from_millis(100));
-                let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), egui::Sense::hover());
-                ui.painter().rect_filled(bar, 4.0, ui.visuals().extreme_bg_color);
-                let full = egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * self.level.clamp(0.0, 1.0), bar.height()));
-                ui.painter().rect_filled(full, 4.0, green);
                 if self.engine == Engine::Game {
                     let mut pick = self.mic_name.clone();
                     egui::ComboBox::from_id_salt("microphone").selected_text(&self.mic_name).width(260.0).show_ui(ui, |ui| {
@@ -690,6 +886,47 @@ impl SpeechTab {
                 } else if !self.mic_name.is_empty() {
                     ui.weak(format!("Microphone: {}", self.mic_name));
                 }
+            } else {
+                ui.weak("Turn the microphone on to pick another one.");
+            }
+                ui.horizontal(|ui| {
+                    if ui.small_button("Sound settings").on_hover_text("Opens Windows' sound settings, to pick the default input or turn it up").clicked() {
+                        settings("ms-settings:sound");
+                    }
+                    if ui.small_button("Microphone access").on_hover_text("Opens Windows' privacy settings").clicked() {
+                        settings("ms-settings:privacy-microphone");
+                    }
+                });
+        });
+    }
+
+    /// The microphone: always shows whether it is open, whether sound comes in, and what was understood.
+    fn mic_box(&mut self, ui: &mut Ui, p: &Phrase, all: &[Phrase], data: &Path) {
+        let (green, orange) = (GREEN, ORANGE);
+        let ctx = ui.ctx().clone();
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                let text = if self.mic == Mic::Off { "Turn on microphone (F)" } else { "Turn off microphone (F)" };
+                if ui.add(egui::Button::new(RichText::new(text).size(16.0)).min_size(Vec2::new(170.0, 32.0))).clicked() {
+                    self.switch(&ctx, all, data);
+                }
+                match self.mic {
+                    Mic::Off => { ui.weak("Then just talk."); }
+                    Mic::Opening => {
+                        ui.spinner();
+                        ui.label("Starting, do not speak yet...");
+                    }
+                    Mic::On if self.talking => { ui.weak("Paused while the sound plays"); }
+                    Mic::On => { ui.colored_label(green, "Listening, just talk"); }
+                }
+            });
+            if self.mic == Mic::On {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), egui::Sense::hover());
+                ui.painter().rect_filled(bar, 4.0, ui.visuals().extreme_bg_color);
+                let full = egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * self.level.clamp(0.0, 1.0), bar.height()));
+                ui.painter().rect_filled(full, 4.0, green);
                 let silent = self.silent.is_some_and(|t| t.elapsed() > Duration::from_secs(4)) && !self.talking;
                 let problem = self.problem.as_ref().filter(|p| p.1.elapsed() < Duration::from_secs(4)).and_then(|p| match p.0.as_str() {
                     "TooSoft" => Some("Too quiet. Come closer or turn the microphone up."),
@@ -700,7 +937,7 @@ impl SpeechTab {
                     _ => None,
                 });
                 if silent {
-                    ui.colored_label(orange, "No sound is coming in. If you are speaking, pick another microphone or check that it is not muted.");
+                    ui.colored_label(orange, "No sound is coming in. If you are speaking, pick another one in the settings below, or check that it is not muted.");
                 } else if let Some(t) = problem {
                     ui.colored_label(orange, t);
                 }
@@ -708,17 +945,6 @@ impl SpeechTab {
             if let Some(t) = &self.trouble {
                 ui.colored_label(orange, t);
             }
-            if self.mic == Mic::On || self.trouble.is_some() {
-                ui.horizontal(|ui| {
-                    if ui.small_button("Sound settings").on_hover_text("Opens Windows' sound settings, to pick the default input or turn it up").clicked() {
-                        settings("ms-settings:sound");
-                    }
-                    if ui.small_button("Microphone access").on_hover_text("Opens Windows' privacy settings").clicked() {
-                        settings("ms-settings:privacy-microphone");
-                    }
-                });
-            }
-
             // What it understood. While the player talks this fills in live.
             if let Some(g) = &self.guess {
                 ui.separator();
@@ -806,6 +1032,19 @@ mod tests {
         assert!(t.right("Where are you?"));
         assert_eq!(t.marks("Where are you?"), [false, true, true]);
         assert_eq!(matched(&words("give us a sign"), &words("a sign give us a")), [true, true, true, false]);
+    }
+
+    #[test]
+    fn one_line_per_type() {
+        let p = |key: &str, text: &str| Phrase { group: 2, key: key.into(), text: text.into() };
+        let all = [p("Ouija_Age1", "How old are you"), p("Ouija_Age2", "What is your age"), p("Ouija_End", "Goodbye")];
+        let k = ask::of(&all[1]).unwrap();
+        assert_eq!(SpeechTab::default().line(&all, k), Some(0));
+        let t = SpeechTab::load(String::new(), "2/Age\tWhat is your age");
+        assert_eq!(t.line(&all, k), Some(1));
+        assert_eq!(t.lines(), "2/Age\tWhat is your age\nauto\ttrue");
+        let t = SpeechTab::load(String::new(), "+\tGoodbye\nauto\tfalse");
+        assert!(t.done.contains("Goodbye") && !t.auto);
     }
 
     #[test]

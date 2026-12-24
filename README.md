@@ -26,7 +26,8 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **footsteps:** tap along to get the m/s, or play steps at any speed to compare. calibrate it once first
 - **media money:** what each photo, video and sound pays by tier
 - **random:** picks a map or items for u
-- **speech:** everything the game listens for (spirit box, ouija board, monkey paw, ghost commands), read from ur files. how to say each word, w/ indonesian spelling + the usual accent mistakes. turn on the mic and just talk: it shows live what the game would hear, which words didnt come across, and if the game accepts it. it runs the game's own voice recogniser (vosk) + english model from ur game folder, offline. or switch to windows speech if thats what u use in game. windows can also read the phrases to u, and u can play back urself
+- **speech:** what to say to the spirit box, ouija board, monkey paw + ghost, one line per question type. the other wordings get the same answer, so they're folded away. each type shows what the answer tells u and how much sanity it costs, and the useless ones are hidden
+- **voice practice:** turn on the mic and just talk. it runs the game's own voice recogniser (vosk) + english model from ur game folder, offline, and shows what the game would hear, which words didnt come across, and if its accepted. accepted lines get a tick and it moves to the next one. also how to say each word, w/ indonesian spelling + the usual accent mistakes. or switch to windows speech if thats what u use in game
 - **collection:** every id card, badge, achievement, charm, event trophy + lobby piece in ur game version as a picture gallery, w/ how to get it (where the game says so) and whether its tied to an event. tick what u have, the app can't see ur account. filter to only what u miss, or hide events, streams + staff stuff
 - **collection pictures:** loaded from ur own game files, none are in this repo. click one to see it large. trophies + lobby pieces are drawn from the game's 3d models, drag to turn them. foil cards also show their shiny layer
 - **team guide:** what to grab each trip w/ 3 slots, solo to squad, so u walk less. also how the ghost decides things, evidence chances and a zero evidence list. plus how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
@@ -37,7 +38,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 
 (drawn from the level data on a test copy. w/ ur install it's on the game's own map picture)
 
-![every phrase the game listens for, with how to say it](docs/speech.png)
+![ouija board questions by type, w/ sanity cost and the mic check](docs/speech.png)
 
 ![team guide for solo](docs/guide.png)
 
@@ -71,6 +72,7 @@ the F keys also work while u hold shift to run. they dont clash w/ the game's de
 | `Ctrl+S` `Ctrl+W` | easier / harder difficulty |
 | `X` | search names + abilities, enter picks the first |
 | `C` | small window on top |
+| `W` `S` `F` `R` on speech | pick a line, mic on/off, hear it |
 | `Esc` | close the large picture, clear the search, or show the shortcuts |
 | `Ctrl +` `Ctrl -` | bigger / smaller text |
 
@@ -85,7 +87,7 @@ stays on top of the game. play in borderless or windowed.
 ## where the numbers come from
 
 - evidence, difficulties, maps, marker spots, money, texts and the collection are read from ur install every time the app opens. pictures load when u scroll to them
-- abilities, speeds, hunt sanity and timers are compiled into the game, so they were read once from its code (0.21.1.0) and live in `src/rules.rs`. other version? the app warns u
+- abilities, speeds, hunt sanity and timers are compiled into the game, so they were read once from its code (0.21.1.0) and live in `src/rules.rs` and `src/ask.rs` (question types). other version? the app warns u
 
 after a game update:
 - `phasmo.exe check "<game folder>" > check.txt` tries every map and collection picture and writes down which ones it couldn't read

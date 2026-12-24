@@ -234,6 +234,7 @@ All of this is read from the game's code (0.21.1.0).
 - EMF: if EMF 5 is one of its evidences and the difficulty does not hide it, every interaction has a 1 in 3 chance to be a 5. Three normal readings in a row still happen 3 in 10 times, so do not rule it out early.
 - Writing: the ghost tries a book in reach only every 45 to 90 s. A try works 51%, 67% or 76% of the time for tier 1, 2, 3. A Shade never writes with someone in its room.
 - Spirit Box: every question has a 60%, 70% or 80% chance for tier 1, 2, 3. You have to be in its favourite room, within 5 m of the box, and the box within its range of the ghost. All lights in the room off, unless the breaker is off. If the ghost only answers people who are alone, just one person may be in the room.
+- Spirit Box questions come in types, and the wording inside a type makes no difference. "Where are you" tells if the ghost is closer than 2 m, "How old are you" if it is under 30. Who, name and gender questions, and "Hello", never get an answer.
 - Ultraviolet: always leaves a print, only the Obake misses 25%. On Apocalypse III it is 25% for all. Prints last 120 s, 60 s on Insanity and Apocalypse I and II, 15 s on Apocalypse III.
 
 **Freezing**

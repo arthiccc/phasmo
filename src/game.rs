@@ -106,6 +106,8 @@ pub struct Game {
 pub struct Phrase {
     /// 0 ghost commands, 1 Spirit Box, 2 Ouija Board, 3 Monkey Paw.
     pub group: usize,
+    /// The game's name for it, which tells what kind of question it is.
+    pub key: String,
     pub text: String,
 }
 
@@ -120,7 +122,7 @@ fn phrases(text: &HashMap<String, String>) -> Vec<Phrase> {
     }).collect();
     found.sort_unstable();
     // One entry can hold several ways to say it.
-    found.into_iter().flat_map(|(group, _, v)| v.split('@').map(move |t| Phrase { group, text: t.trim().to_owned() })).collect()
+    found.into_iter().flat_map(|(group, k, v)| v.split('@').map(move |t| Phrase { group, key: k.to_owned(), text: t.trim().to_owned() })).collect()
 }
 
 /// path id -> class name for every script the game defines.

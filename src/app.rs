@@ -91,7 +91,7 @@ fn hotkeys() -> Vec<(HotKey, Pressed)> {
 
 const TABS: [(Tab, &str); 7] = [(Tab::Ghosts, "Ghosts"), (Tab::Map, "Map"), (Tab::Media, "Media money"), (Tab::Roll, "Random"), (Tab::Speech, "Speech"), (Tab::Collect, "Collection"), (Tab::Guide, "Team guide")];
 
-const HELP: [(&str, &[(&str, &str)]); 4] = [
+const HELP: [(&str, &[(&str, &str)]); 5] = [
     ("Anywhere, also while you play", &[
         ("F1 / Ctrl+F1", "hunt / cursed hunt start"),
         ("F2", "hunt end"),
@@ -115,6 +115,7 @@ const HELP: [(&str, &[(&str, &str)]); 4] = [
     ]),
     ("Ghosts tab", &[("W / S", "pick a ghost"), ("D", "rule out the picked ghost")]),
     ("Map tab", &[("W / S", "floor up / down"), ("A / D", "what to place"), ("Shift+A / Shift+D", "tier, then on the floor")]),
+    ("Speech tab", &[("W / S", "pick a line"), ("F", "microphone on / off"), ("R", "hear it")]),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -299,7 +300,7 @@ impl App {
             map_tab: MapTab::default(),
             media: MediaTab::default(),
             roll: RollTab::default(),
-            speech: SpeechTab::load(get("microphone").unwrap_or_default()),
+            speech: SpeechTab::load(get("microphone").unwrap_or_default(), &get("lines").unwrap_or_default()),
             collect: CollectTab::load(&get("collected").unwrap_or_default()),
             guide: GuideTab::default(),
             sound: Sound::new(),
@@ -487,6 +488,8 @@ impl App {
                     let by = if key == Key::D { 1 } else { -1 };
                     if modifiers.shift { self.map_tab.tier(by) } else { self.map_tab.spot(by) }
                 }
+                // That tab reads these itself.
+                Key::W | Key::S if self.tab == Tab::Speech && !self.compact => {}
                 Key::W | Key::ArrowUp => self.pick(g, -1),
                 Key::S | Key::ArrowDown => self.pick(g, 1),
                 Key::D if self.tab == Tab::Ghosts && !self.compact => {
@@ -1006,6 +1009,7 @@ impl eframe::App for App {
         storage.set_string("map", self.map.to_string());
         storage.set_string("collected", self.collect.saved());
         storage.set_string("microphone", self.speech.wanted.clone());
+        storage.set_string("lines", self.speech.lines());
         storage.set_string("muted", self.muted.to_string());
         if let Some(b) = self.step_base {
             storage.set_string("step_base", b.to_string());

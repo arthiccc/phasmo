@@ -2,6 +2,7 @@
 
 mod app;
 mod art;
+mod ask;
 mod collect;
 mod dump;
 #[cfg(windows)]
