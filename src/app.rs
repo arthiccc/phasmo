@@ -1,4 +1,5 @@
 use crate::game::{self, Evidence, Game};
+use crate::plain;
 use crate::rules::{self, Mark};
 use crate::sound::Sound;
 use crate::collect::CollectTab;
@@ -993,73 +994,109 @@ impl App {
                 self.rule_out(g, x.id);
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            for e in x.evidence {
-                let c = chip(e).1;
-                let name = RichText::new(e.name()).size(15.0);
-                ui.label(match self.marks[e as usize - 1] {
-                    Mark::Found => name.color(Color32::BLACK).background_color(c),
-                    Mark::RuledOut => name.weak().strikethrough(),
-                    Mark::Unknown => name.color(c),
-                });
+        let head = |ui: &mut Ui, text: &str| {
+            ui.add_space(10.0);
+            ui.label(RichText::new(text).strong().size(15.5));
+        };
+        let shown = g.difficulties[self.difficulty].evidence;
+        let test = |ui: &mut Ui| {
+            for line in plain::zero(x.id) {
+                ui.label(format!("\u{2022} {line}"));
             }
-            if x.id == rules::id::MIMIC {
-                ui.label("+ always Ghost Orb");
-            }
-        });
-        if let Some(e) = rules::guaranteed(x.id) {
-            ui.weak(format!("{} is never hidden when the difficulty shows any evidence.", e.name()));
-        }
-        ui.add_space(6.0);
-        egui::Grid::new("facts").num_columns(4).spacing([22.0, 2.0]).show(ui, |ui| {
-            for name in ["m/s", "hunts at", "smudge", "between hunts"] {
-                ui.weak(name);
-            }
-            ui.end_row();
-            for v in [speed_text(x.id, factor), hunt_text(x.id), format!("{:.0} s", rules::smudge(x.id)), format!("{:.0} s", rules::cooldown(x.id))] {
-                ui.label(RichText::new(v).strong().size(17.0));
-            }
-            ui.end_row();
-        });
-        ui.add_space(8.0);
-        ui.strong("What gives it away");
-        for a in rules::abilities(x.id) {
-            ui.label(format!("\u{2022} {a}"));
-        }
-        ui.add_space(8.0);
-        ui.strong("Speed");
-        if !s.note.is_empty() {
-            ui.label(format!("{}{}.", capital(s.note), if factor == 1.0 { "" } else { " (before the difficulty)" }));
-        }
-        ui.label(if s.sight {
-            format!("Speeds up while it sees a player, up to x{}.", rules::SIGHT_MAX)
+        };
+        if shown > 0 {
+            head(ui, "Find these");
         } else {
-            "Does not speed up from seeing a player.".into()
-        });
-        if !h.note.is_empty() {
-            ui.add_space(8.0);
-            ui.strong("Hunt sanity");
-            ui.label(format!("{}.", capital(h.note)));
+            head(ui, "No evidence on this difficulty");
+            test(ui);
         }
-        // Who else fits, and what would tell them apart.
+        for e in x.evidence.into_iter().filter(|_| shown > 0) {
+            let mark = self.marks[e as usize - 1];
+            ui.horizontal_top(|ui| {
+                let (at, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), egui::Sense::hover());
+                match mark {
+                    Mark::Unknown => { ui.painter().circle_stroke(at.center(), 4.0, egui::Stroke::new(1.5, chip(e).1)); }
+                    m => sign(ui.painter(), at.center(), m == Mark::Found, if m == Mark::Found { GREEN } else { RED }),
+                }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(e.name()).strong().color(chip(e).1));
+                    // Once found there is nothing left to explain.
+                    if mark == Mark::Unknown {
+                        ui.label(plain::how(e));
+                    }
+                });
+            });
+        }
+        if x.id == rules::id::MIMIC {
+            ui.label("Ghost Orb always shows too.");
+        }
+        if (1..3).contains(&shown) {
+            ui.weak(match (shown, rules::guaranteed(x.id)) {
+                (_, Some(e)) => format!("This difficulty shows only {shown} of the 3, but {} always shows.", e.name()),
+                _ => format!("This difficulty shows only {shown} of the 3."),
+            });
+        }
+        head(ui, "How to spot it");
+        for line in plain::spot(x.id) {
+            ui.label(format!("\u{2022} {line}"));
+        }
+        head(ui, "When it hunts");
+        ui.label(format!("\u{2022} {}", plain::danger(x.id)));
+        ui.label(format!("\u{2022} {}", plain::speed(x.id)));
+        head(ui, "Stay safe");
+        ui.label(plain::safe(x.id));
+        if shown > 0 {
+            head(ui, "Playing with 0 evidence?");
+            test(ui);
+        }
         let others: Vec<_> = self.remaining(g).into_iter().filter(|o| o.id != x.id).collect();
         if !others.is_empty() && others.len() <= 12 {
-            ui.add_space(8.0);
-            ui.strong("Still in the race");
+            head(ui, "It could also be");
             for o in others {
                 let differ: Vec<_> = o.evidence.iter().filter(|e| !x.evidence.contains(e)).map(|e| e.name()).collect();
                 ui.horizontal_wrapped(|ui| {
                     if ui.link(&o.name).clicked() {
                         self.selected = Some(o.id);
                     }
-                    ui.weak(if differ.is_empty() { "same evidence".to_owned() } else { format!("would show {}", differ.join(", ")) });
+                    ui.label(if differ.is_empty() && shown > 0 { "has the same evidence".to_owned() } else if shown > 0 { format!("if you find {}", differ.join(" or ")) } else { String::new() });
                 });
             }
         }
-        if !x.text.is_empty() {
+        ui.add_space(10.0);
+        egui::CollapsingHeader::new("Exact numbers").id_salt("numbers").show(ui, |ui| {
+            egui::Grid::new("facts").num_columns(4).spacing([22.0, 2.0]).show(ui, |ui| {
+                for name in ["m/s", "hunts at", "smudge", "between hunts"] {
+                    ui.weak(name);
+                }
+                ui.end_row();
+                for v in [speed_text(x.id, factor), hunt_text(x.id), format!("{:.0} s", rules::smudge(x.id)), format!("{:.0} s", rules::cooldown(x.id))] {
+                    ui.label(RichText::new(v).strong().size(17.0));
+                }
+                ui.end_row();
+            });
             ui.add_space(8.0);
-            ui.strong("Journal");
-            ui.label(RichText::new(x.text.trim()).italics());
+            ui.strong("What gives it away");
+            for a in rules::abilities(x.id) {
+                ui.label(format!("\u{2022} {a}"));
+            }
+            ui.add_space(8.0);
+            ui.strong("Speed");
+            if !s.note.is_empty() {
+                ui.label(format!("{}{}.", capital(s.note), if factor == 1.0 { "" } else { " (before the difficulty)" }));
+            }
+            ui.label(if s.sight {
+                format!("Speeds up while it sees a player, up to x{}.", rules::SIGHT_MAX)
+            } else {
+                "Does not speed up from seeing a player.".into()
+            });
+            if !h.note.is_empty() {
+                ui.add_space(8.0);
+                ui.strong("Hunt sanity");
+                ui.label(format!("{}.", capital(h.note)));
+            }
+        });
+        if !x.text.is_empty() {
+            egui::CollapsingHeader::new("Story from the journal").id_salt("journal").show(ui, |ui| ui.label(RichText::new(x.text.trim()).italics()));
         }
     }
 

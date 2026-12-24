@@ -10,6 +10,7 @@ mod ear;
 mod game;
 mod level;
 mod place;
+mod plain;
 mod rules;
 mod sound;
 mod speech;
