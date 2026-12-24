@@ -1,0 +1,219 @@
+//! Rules compiled into the game's code instead of stored as data.
+//! Read from GameAssembly.dll of the version below. They need checking again after a game update.
+use crate::game::{Difficulty, Evidence, Ghost, Level};
+
+pub const VERSION: &str = "0.21.1.0";
+
+/// Ghost ids in the game's own enum.
+pub mod id {
+    pub const SPIRIT: i32 = 0;
+    pub const BANSHEE: i32 = 4;
+    pub const JINN: i32 = 5;
+    pub const MARE: i32 = 6;
+    pub const REVENANT: i32 = 7;
+    pub const SHADE: i32 = 8;
+    pub const DEMON: i32 = 9;
+    pub const YOKAI: i32 = 12;
+    pub const HANTU: i32 = 13;
+    pub const GORYO: i32 = 14;
+    pub const ONRYO: i32 = 16;
+    pub const TWINS: i32 = 17;
+    pub const RAIJU: i32 = 18;
+    pub const OBAKE: i32 = 19;
+    pub const MIMIC: i32 = 20;
+    pub const MOROI: i32 = 21;
+    pub const DEOGEN: i32 = 22;
+    pub const THAYE: i32 = 23;
+    pub const GALLU: i32 = 25;
+    pub const DAYAN: i32 = 26;
+    pub const OBAMBO: i32 = 27;
+    pub const KORMOS: i32 = 28;
+    pub const ASWANG: i32 = 29;
+    pub const DEILDEGAST: i32 = 30;
+}
+
+/// Speed of a normal ghost in m/s.
+pub const BASE_SPEED: f32 = 1.7;
+/// Speed gained while chasing a player in sight: +5% of base per second, up to x1.65.
+pub const SIGHT_MAX: f32 = 1.65;
+pub const BLOOD_MOON: f32 = 1.15;
+/// Added to a hunt started by a cursed item. Those also skip the grace period.
+pub const CURSED_EXTRA: f32 = 20.0;
+
+pub struct Speed {
+    pub min: f32,
+    pub max: f32,
+    /// Whether it also speeds up while it sees a player.
+    pub sight: bool,
+    pub note: &'static str,
+}
+
+pub fn speed(ghost: i32) -> Speed {
+    let s = |min, max, sight, note| Speed { min, max, sight, note };
+    match ghost {
+        id::JINN => s(1.7, 2.5, true, "2.5 when chasing someone over 3 m away with the breaker on"),
+        id::REVENANT => s(1.0, 3.0, false, "1.0 while searching, 3.0 when it has found someone"),
+        id::HANTU => s(1.4, 2.7, false, "by room temperature: 1.4 at 15C or more, 1.75 at 12, 2.1 at 9, 2.3 at 6, 2.4 at 3, 2.5 above 0, 2.7 at 0 or less"),
+        id::TWINS => s(1.5, 1.9, true, "either 1.5 or 1.9 for the whole hunt"),
+        id::RAIJU => s(1.7, 2.5, true, "2.5 near active electronics"),
+        id::MOROI => s(1.5, 2.25, true, "by average sanity: 1.5 at 45% or more, rising in steps to 2.25 below 5%"),
+        id::DEOGEN => s(0.4, 3.0, false, "3.0 far from its target, down to 0.4 up close"),
+        id::THAYE => s(1.0, 2.75, false, "2.75 when young, 0.175 slower each time it ages"),
+        id::GALLU => s(1.36, 1.955, true, "1.955 enraged, 1.7 normal, 1.36 weakened"),
+        id::DAYAN => s(1.2, 2.25, true, "within 10 m of a player: 2.25 if they move, 1.2 if they stand still. 1.7 otherwise"),
+        id::OBAMBO => s(1.445, 1.955, true, "1.955 aggressive, 1.445 calm. Swaps every 2 minutes"),
+        id::KORMOS => s(1.7, 2.21, true, "2.21 when it hears someone it cannot see"),
+        id::ASWANG => s(1.53, 1.53, true, "gains speed in sight 1.5 times as fast as others"),
+        id::DEILDEGAST => s(0.4, 3.0, false, "3.0, minus 0.1 for each different item players touched"),
+        id::MIMIC => s(0.4, 3.0, true, "copies other ghosts"),
+        _ => s(BASE_SPEED, BASE_SPEED, true, ""),
+    }
+}
+
+pub struct Hunt {
+    /// Highest average sanity at which it can start a normal hunt.
+    pub max: i32,
+    pub min: i32,
+    /// Whether average sanity alone cannot rule it out.
+    pub unsure: bool,
+    pub note: &'static str,
+}
+
+pub fn hunt(ghost: i32) -> Hunt {
+    let h = |min, max, note| Hunt { min, max, unsure: false, note };
+    let u = |min, max, note| Hunt { min, max, unsure: true, note };
+    match ghost {
+        id::BANSHEE => u(50, 50, "uses its target's own sanity, not the average"),
+        id::MARE => h(40, 60, "60 with the lights off in its room, 40 with one on"),
+        id::SHADE => h(35, 35, ""),
+        id::DEMON => u(70, 70, "a sanity-free hunt was not found in the code, so it is never ruled out here"),
+        id::YOKAI => h(50, 80, "80 when players talk in its room"),
+        id::ONRYO => u(40, 60, "60, or 40 near a flame. Every third flame blown out can start a hunt at any sanity"),
+        id::RAIJU => h(50, 65, "65 near active electronics"),
+        id::MIMIC => u(10, 80, "copies other ghosts"),
+        id::DEOGEN => h(40, 40, ""),
+        id::THAYE => h(15, 75, "75 when young, 6 lower each time it ages"),
+        id::GALLU => h(40, 60, "60 enraged, 50 normal, 40 weakened"),
+        id::DAYAN => h(45, 65, "within 10 m of a player: 65 if they move, 45 if they stand still. 50 otherwise"),
+        id::OBAMBO => h(10, 65, "65 aggressive, 10 calm"),
+        id::KORMOS => h(50, 70, "70 when someone sprints in its room"),
+        _ => h(50, 50, ""),
+    }
+}
+
+/// Seconds without hunts after smudging.
+pub fn smudge(ghost: i32) -> f32 {
+    match ghost {
+        id::SPIRIT => 180.0,
+        id::DEMON => 60.0,
+        _ => 90.0,
+    }
+}
+
+/// Seconds between hunts.
+pub fn cooldown(ghost: i32) -> f32 {
+    if ghost == id::DEMON { 20.0 } else { 25.0 }
+}
+
+/// Seconds a hunt lasts after the grace period.
+pub fn hunt_length(map_size: i32, level: Level) -> f32 {
+    let row = match map_size {
+        0 => [15.0, 20.0, 30.0],
+        1 => [30.0, 40.0, 50.0],
+        _ => [40.0, 50.0, 60.0],
+    };
+    row[level as usize - 1]
+}
+
+/// The evidence that is never removed on difficulties that hide some.
+pub fn guaranteed(ghost: i32) -> Option<Evidence> {
+    match ghost {
+        id::GORYO => Some(Evidence::Dots),
+        id::OBAKE => Some(Evidence::Ultraviolet),
+        id::HANTU => Some(Evidence::Freezing),
+        id::DEOGEN | id::MOROI => Some(Evidence::SpiritBox),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mark {
+    #[default]
+    Unknown,
+    Found,
+    RuledOut,
+}
+
+/// Whether the marks still allow this ghost when the difficulty shows `shown` evidence.
+pub fn possible(ghost: &Ghost, marks: &[Mark; 7], shown: usize) -> bool {
+    let mark = |e: Evidence| marks[e as usize - 1];
+    let mimic = ghost.id == id::MIMIC;
+    // The Mimic always has orbs on top of its real evidence, on every difficulty.
+    let extra = |e| mimic && e == Evidence::Orb;
+    if mimic && mark(Evidence::Orb) == Mark::RuledOut {
+        return false;
+    }
+    if Evidence::ALL.into_iter().any(|e| mark(e) == Mark::Found && !ghost.evidence.contains(&e) && !extra(e)) {
+        return false;
+    }
+    let kept = guaranteed(ghost.id).filter(|_| shown > 0);
+    let needed = ghost.evidence.iter().filter(|e| mark(**e) == Mark::Found || kept == Some(**e)).count();
+    let open = ghost.evidence.iter().filter(|e| mark(**e) != Mark::RuledOut).count();
+    needed <= shown && shown <= open && !kept.is_some_and(|e| mark(e) == Mark::RuledOut)
+}
+
+/// Multiplier on every ghost speed.
+pub fn speed_factor(d: &Difficulty, blood_moon: bool) -> f32 {
+    d.ghost_speed * if blood_moon { BLOOD_MOON } else { 1.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Evidence::*;
+
+    fn ghost(id: i32, evidence: [Evidence; 3]) -> Ghost {
+        Ghost { id, name: String::new(), evidence, text: String::new() }
+    }
+    fn marks(found: &[Evidence], out: &[Evidence]) -> [Mark; 7] {
+        let mut m = [Mark::Unknown; 7];
+        found.iter().for_each(|e| m[*e as usize - 1] = Mark::Found);
+        out.iter().for_each(|e| m[*e as usize - 1] = Mark::RuledOut);
+        m
+    }
+
+    #[test]
+    fn full_evidence() {
+        let spirit = ghost(id::SPIRIT, [Emf, SpiritBox, Writing]);
+        assert!(possible(&spirit, &marks(&[Emf, Writing], &[Orb]), 3));
+        assert!(!possible(&spirit, &marks(&[Orb], &[]), 3));
+        assert!(!possible(&spirit, &marks(&[], &[Emf]), 3));
+    }
+
+    #[test]
+    fn hidden_evidence() {
+        let spirit = ghost(id::SPIRIT, [Emf, SpiritBox, Writing]);
+        assert!(possible(&spirit, &marks(&[], &[Emf]), 2));
+        assert!(!possible(&spirit, &marks(&[], &[Emf, SpiritBox]), 2));
+        assert!(possible(&spirit, &marks(&[], &[]), 0));
+        assert!(!possible(&spirit, &marks(&[Emf], &[]), 0));
+    }
+
+    #[test]
+    fn guaranteed_evidence() {
+        let goryo = ghost(id::GORYO, [Emf, Ultraviolet, Dots]);
+        assert!(!possible(&goryo, &marks(&[], &[Dots]), 2));
+        assert!(!possible(&goryo, &marks(&[Emf, Ultraviolet], &[]), 2));
+        assert!(!possible(&goryo, &marks(&[Emf], &[]), 1));
+        assert!(possible(&goryo, &marks(&[Emf, Dots], &[]), 2));
+        assert!(possible(&goryo, &marks(&[], &[Dots]), 0));
+    }
+
+    #[test]
+    fn mimic_orbs() {
+        let mimic = ghost(id::MIMIC, [SpiritBox, Ultraviolet, Freezing]);
+        assert!(possible(&mimic, &marks(&[SpiritBox, Ultraviolet, Freezing, Orb], &[]), 3));
+        assert!(possible(&mimic, &marks(&[Orb], &[]), 0));
+        assert!(!possible(&mimic, &marks(&[], &[Orb]), 1));
+    }
+}

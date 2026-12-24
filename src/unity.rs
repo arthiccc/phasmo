@@ -4,6 +4,8 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub const MONO_BEHAVIOUR: i32 = 114;
+pub const TEXT_ASSET: i32 = 49;
+pub const PLAYER_SETTINGS: i32 = 129;
 pub const MONO_SCRIPT: i32 = 115;
 
 pub struct Object {
@@ -11,6 +13,8 @@ pub struct Object {
     pub offset: u64,
     pub size: u32,
     pub class_id: i32,
+    /// Index into `scripts` for MonoBehaviours, -1 otherwise.
+    pub script: i16,
 }
 
 pub struct SerializedFile {
@@ -18,6 +22,8 @@ pub struct SerializedFile {
     pub objects: Vec<Object>,
     /// File names referenced by file id 1, 2, 3...
     pub externals: Vec<String>,
+    /// (file id, path id) of every script used in this file.
+    pub scripts: Vec<(i32, i64)>,
 }
 
 fn bad(msg: &str) -> io::Error {
@@ -72,8 +78,8 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Reads one type entry and returns its class id.
-fn read_type(c: &mut Cursor, trees: bool, is_ref: bool) -> io::Result<i32> {
+/// Reads one type entry and returns its class id and script index.
+fn read_type(c: &mut Cursor, trees: bool, is_ref: bool) -> io::Result<(i32, i16)> {
     let class_id = c.i32()?;
     c.u8()?; // stripped
     let script_index = c.i16()?;
@@ -95,7 +101,7 @@ fn read_type(c: &mut Cursor, trees: bool, is_ref: bool) -> io::Result<i32> {
             c.take(deps.checked_mul(4).ok_or_else(|| bad("overflow"))?)?;
         }
     }
-    Ok(class_id)
+    Ok((class_id, script_index))
 }
 
 impl SerializedFile {
@@ -136,14 +142,15 @@ impl SerializedFile {
             let path_id = c.i64()?;
             let offset = data_offset + c.i64()? as u64;
             let size = c.i32()? as u32;
-            let class_id = *types.get(c.count()?).ok_or_else(|| bad("bad type index"))?;
-            objects.push(Object { path_id, offset, size, class_id });
+            let (class_id, script) = *types.get(c.count()?).ok_or_else(|| bad("bad type index"))?;
+            objects.push(Object { path_id, offset, size, class_id, script });
         }
         let n = c.count()?;
+        let mut scripts = Vec::new();
         for _ in 0..n {
-            c.i32()?;
+            let file_id = c.i32()?;
             c.align();
-            c.i64()?;
+            scripts.push((file_id, c.i64()?));
         }
         let n = c.count()?;
         let mut externals = Vec::new();
@@ -152,7 +159,7 @@ impl SerializedFile {
             c.take(20)?;
             externals.push(c.cstr()?);
         }
-        Ok(Self { file, objects, externals })
+        Ok(Self { file, objects, externals, scripts })
     }
 
     pub fn read(&mut self, offset: u64, size: usize) -> io::Result<Vec<u8>> {

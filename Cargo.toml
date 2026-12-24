@@ -1,11 +1,14 @@
 [package]
 name = "phasmo"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 description = "Offline Phasmophobia companion that reads your own game files"
 
 [dependencies]
+csv = "1"
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "x11"] }
 flate2 = "1"
+global-hotkey = "0.11"
 
 [profile.release]
 strip = true
