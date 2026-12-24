@@ -6,7 +6,10 @@ use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Ui, Vec
 
 use crate::game::{fields, objects, Game, Map, Res};
 use crate::level::{ptrs, Sprite};
+use crate::demo::{self, Look};
+use crate::items;
 use crate::photo::{Album, Key};
+use crate::voice::Voices;
 use crate::unity::SerializedFile;
 
 const GREEN: Color32 = Color32::from_rgb(120, 200, 130);
@@ -111,7 +114,7 @@ fn how(kind: i32) -> (&'static [&'static str], &'static str, u8) {
 }
 
 /// Pairs that go together.
-fn together(picked: &[i32]) -> Vec<&'static str> {
+pub fn together(picked: &[i32]) -> Vec<&'static str> {
     let has = |k: &[i32]| k.iter().all(|x| picked.contains(x));
     let mut out = Vec::new();
     if has(&[3, 10]) {
@@ -460,7 +463,8 @@ pub struct Item {
 fn tier(raw: &[u8], text: &HashMap<String, String>, own: &str, externals: &[String]) -> Res<Tier> {
     let (mut c, object) = fields(raw)?;
     c.i32()?; // kind of equipment
-    let tier = c.i32()?;
+    // The game counts them from 0.
+    let tier = c.i32()? + 1;
     let key = c.string()?;
     let about = c.string()?;
     c.string()?; // story
@@ -544,131 +548,296 @@ fn money(v: i32) -> String {
     format!("${out}")
 }
 
-#[derive(Default)]
+/// The three tiers of an item as pictures to click, for pages that only need to pick one.
+pub fn tier_pictures(ui: &mut Ui, g: &Game, album: &mut Album, item: &str, picked: &mut usize) {
+    let found = g.store.as_ref().ok().and_then(|s| s.iter().find(|i| i.name == item));
+    for n in 0..3 {
+        let Some(icon) = found.and_then(|i| i.tiers.get(n)).and_then(|t| t.icon.clone()) else {
+            ui.selectable_value(picked, n, format!("Tier {}", roman(n as i32 + 1)));
+            continue;
+        };
+        let (area, touch) = ui.allocate_exact_size(Vec2::new(122.0, 74.0), Sense::click());
+        let on = *picked == n;
+        ui.painter().rect_filled(area, 5.0, Color32::BLACK);
+        album.icon(ui, &g.data, &Key::Icon(icon), Rect::from_min_max(area.min, area.max - Vec2::new(0.0, 14.0)).shrink(2.0));
+        ui.painter().text(area.center_bottom() - Vec2::new(0.0, 9.0), Align2::CENTER_CENTER, format!("Tier {}", roman(n as i32 + 1)), FontId::proportional(12.5), if on { Color32::WHITE } else { Color32::from_gray(170) });
+        ui.painter().rect_stroke(area, 5.0, egui::Stroke::new(2.0, if on { AMBER } else if touch.hovered() { Color32::from_gray(140) } else { Color32::from_gray(50) }), egui::StrokeKind::Inside);
+        let touch = touch.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
+            if demo::has(item) {
+                demo::show(ui, item, n, &Look { emf: 5, pill: 0 }, Vec2::new(360.0, 170.0));
+            }
+            if let Some(i) = items::about(item) {
+                ui.set_max_width(360.0);
+                ui.label(i.tiers[n]);
+            }
+        });
+        if touch.clicked() {
+            *picked = n;
+        }
+    }
+}
+
 pub struct StoreTab {
     picked: usize,
+    tier: usize,
     find: String,
+    /// The level the drawn EMF Reader shows.
+    emf: usize,
+}
+
+impl Default for StoreTab {
+    fn default() -> Self {
+        Self { picked: 0, tier: 0, find: String::new(), emf: 5 }
+    }
 }
 
 impl StoreTab {
-    pub fn show(&mut self, ui: &mut Ui, g: &Game, level: &mut i32, album: &mut Album) {
+    pub fn show(&mut self, ui: &mut Ui, g: &Game, level: &mut i32, album: &mut Album, voices: &mut Voices, pill: i32) {
         if let Err(e) = &g.store {
             ui.label(format!("The store could not be read: {e}"));
             return;
         }
-        let items = g.store.as_ref().unwrap();
+        let list = g.store.as_ref().unwrap();
         ui.horizontal_wrapped(|ui| {
             ui.heading("Store");
-            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("item").desired_width(140.0));
-        });
-        my_level(ui, level);
-        // What opens next.
-        if *level > 0 {
-            let mut next: Vec<(i32, String)> = items.iter().flat_map(|i| i.tiers.iter().filter(|t| t.level > *level).map(|t| (t.level, format!("{} {}", i.name, roman(t.tier))))).collect();
-            next.sort();
-            if let Some((at, _)) = next.first() {
-                let names: Vec<&str> = next.iter().filter(|n| n.0 == *at).map(|n| n.1.as_str()).collect();
-                ui.colored_label(AMBER, format!("Next, at level {at}: {}", names.join(", ")));
+            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find an item").desired_width(150.0));
+            my_level(ui, level);
+            // What opens next.
+            if *level > 0 {
+                let mut next: Vec<(i32, String)> = list.iter().flat_map(|i| i.tiers.iter().filter(|t| t.level > *level).map(|t| (t.level, format!("{} {}", i.name, roman(t.tier))))).collect();
+                next.sort();
+                if let Some((at, _)) = next.first() {
+                    let names: Vec<&str> = next.iter().filter(|n| n.0 == *at).map(|n| n.1.as_str()).collect();
+                    ui.colored_label(AMBER, format!("Next, at level {at}: {}", names.join(", ")));
+                }
             }
-        }
+        });
         ui.add_space(4.0);
-        let find = self.find.trim().to_lowercase();
+        // "dots" finds D.O.T.S.
+        let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        let find = plain(&self.find);
         let height = ui.available_height();
-        let wide = ui.available_width() > 760.0;
-        let half = if wide { (ui.available_width() * 0.58).min(860.0) } else { ui.available_width() };
+        let side = (ui.available_width() * 0.34).clamp(230.0, 400.0);
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(Vec2::new(half, if wide { height } else { height * 0.55 }), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(half - 8.0);
+            ui.allocate_ui_with_layout(Vec2::new(side, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(side);
                 egui::ScrollArea::vertical().id_salt("store").auto_shrink(false).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    for (n, i) in items.iter().enumerate().filter(|(_, i)| i.name.to_lowercase().contains(&find)) {
-                        self.row(ui, n, i, *level, &g.data, album);
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let hits: Vec<usize> = list.iter().enumerate().filter(|(_, i)| plain(&i.name).contains(&find)).map(|(n, _)| n).collect();
+                    // The page follows the search.
+                    if !hits.is_empty() && !hits.contains(&self.picked) {
+                        self.picked = hits[0];
                     }
-                    if !wide {
-                        ui.add_space(10.0);
-                        if let Some(i) = items.get(self.picked) {
-                            details(ui, i, *level);
-                        }
+                    for n in hits {
+                        self.row(ui, n, &list[n], *level, &g.data, album);
                     }
                 });
             });
-            if wide {
-                ui.separator();
-                ui.vertical(|ui| {
-                    egui::ScrollArea::vertical().id_salt("item").auto_shrink(false).show(ui, |ui| {
-                        if let Some(i) = items.get(self.picked) {
-                            details(ui, i, *level);
-                        }
-                    });
+            ui.separator();
+            ui.vertical(|ui| {
+                egui::ScrollArea::vertical().id_salt(("item", self.picked)).auto_shrink(false).show(ui, |ui| {
+                    ui.set_max_width((ui.available_width() - 6.0).min(1000.0));
+                    if let Some(i) = list.get(self.picked) {
+                        self.page(ui, g, i, *level, album, voices, pill);
+                    }
                 });
-            }
+            });
         });
     }
 
     fn row(&mut self, ui: &mut Ui, n: usize, item: &Item, level: i32, data: &Path, album: &mut Album) {
-        let (area, touch) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 8.0, 44.0), Sense::click());
+        let (area, touch) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 10.0, 64.0), Sense::click());
         let v = ui.visuals().clone();
         let on = self.picked == n;
-        ui.painter().rect_filled(area, 4.0, if on { v.selection.bg_fill.gamma_multiply(0.6) } else if touch.hovered() { v.widgets.hovered.weak_bg_fill } else { v.faint_bg_color });
-        if let Some(icon) = item.tiers.iter().find_map(|t| t.icon.clone()) {
-            album.icon(ui, data, &Key::Icon(icon), Rect::from_min_size(area.min + Vec2::new(4.0, 4.0), Vec2::splat(36.0)));
+        ui.painter().rect_filled(area, 5.0, if on { v.selection.bg_fill.gamma_multiply(0.7) } else if touch.hovered() { v.widgets.hovered.weak_bg_fill } else { v.faint_bg_color });
+        let picture = Rect::from_min_size(area.min + Vec2::splat(4.0), Vec2::new(100.0, 56.0));
+        ui.painter().rect_filled(picture, 4.0, Color32::BLACK);
+        // The best one you can have, once your level is known.
+        let best = item.tiers.iter().rposition(|t| level > 0 && t.level <= level).unwrap_or(0);
+        if let Some(icon) = item.tiers.get(best).and_then(|t| t.icon.clone()) {
+            album.icon(ui, data, &Key::Icon(icon), picture.shrink(2.0));
         }
         let paint = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-        paint.text(egui::pos2(area.min.x + 48.0, area.center().y), Align2::LEFT_CENTER, &item.name, FontId::proportional(14.5), v.strong_text_color());
-        let from = area.min.x + 200.0;
-        let each = ((area.max.x - from) / 3.0).max(60.0);
-        for (k, t) in item.tiers.iter().take(3).enumerate() {
-            let x = from + each * k as f32;
-            let have = level == 0 || t.level <= level;
-            let (top, low) = (if have { v.strong_text_color() } else { v.weak_text_color() }, v.weak_text_color());
-            let gate = if t.level > 0 { format!("{}  level {}", roman(t.tier), t.level) } else { format!("{}  start", roman(t.tier)) };
-            paint.text(egui::pos2(x, area.min.y + 13.0), Align2::LEFT_CENTER, gate, FontId::proportional(13.5), if level > 0 && have { GREEN } else { top });
-            paint.text(egui::pos2(x, area.max.y - 12.0), Align2::LEFT_CENTER, if t.upgrade > 0 { format!("unlock {}", money(t.upgrade)) } else { format!("{} each", money(t.cost)) }, FontId::proportional(12.0), low);
+        let x = picture.max.x + 10.0;
+        paint.text(egui::pos2(x, area.min.y + 21.0), Align2::LEFT_CENTER, &item.name, FontId::proportional(15.5), v.strong_text_color());
+        let mut at = x;
+        for t in item.tiers.iter().take(3) {
+            let have = level > 0 && t.level <= level;
+            let text = if t.level > 0 { format!("{} lvl {}", roman(t.tier), t.level) } else { format!("{} start", roman(t.tier)) };
+            let drawn = paint.text(egui::pos2(at, area.max.y - 18.0), Align2::LEFT_CENTER, text, FontId::proportional(12.0), if have { GREEN } else { v.weak_text_color() });
+            at = drawn.max.x + 10.0;
         }
-        if touch.clicked() {
+        if touch.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.picked = n;
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn page(&mut self, ui: &mut Ui, g: &Game, item: &Item, level: i32, album: &mut Album, voices: &mut Voices, pill: i32) {
+        let info = items::about(&item.name);
+        ui.label(RichText::new(&item.name).strong().size(25.0));
+        if let Some(i) = &info {
+            ui.label(RichText::new(i.what).size(16.5));
+        }
+        ui.add_space(8.0);
+        self.tier = self.tier.min(item.tiers.len().saturating_sub(1));
+        self.cards(ui, item, level, &g.data, album);
+        let Some(t) = item.tiers.get(self.tier) else { return };
+        ui.add_space(6.0);
+        if let Some(i) = &info {
+            ui.label(RichText::new(format!("Tier {}: {}", roman(t.tier), i.tiers[self.tier.min(2)])).size(15.0).color(AMBER));
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (good, name, value) in &t.features {
+                let text = if value.is_empty() { name.clone() } else { format!("{name}: {value}") };
+                let c = if *good { GREEN } else { Color32::from_rgb(225, 130, 120) };
+                let r = egui::Frame::new().fill(c.gamma_multiply(0.14)).corner_radius(9.0).inner_margin(egui::Margin::symmetric(9, 3)).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).size(13.0).color(c)).selectable(false));
+                }).response;
+                let more = items::explain(name);
+                if !more.is_empty() {
+                    r.on_hover_text(more);
+                }
+            }
+        });
+        ui.add_space(10.0);
+        let wide = ui.available_width();
+        let two = wide > 640.0 && demo::has(&item.name);
+        let half = if two { (wide - 20.0) / 2.0 } else { wide };
+        let steps = |ui: &mut Ui| {
+            if let Some(i) = &info {
+                ui.label(RichText::new("How to use it").strong().size(17.0));
+                ui.add_space(2.0);
+                for (n, line) in i.how.iter().enumerate() {
+                    ui.horizontal_top(|ui| {
+                        ui.label(RichText::new(format!("{}.", n + 1)).size(15.0).color(AMBER));
+                        ui.add(egui::Label::new(RichText::new(*line).size(15.0)).wrap());
+                    });
+                }
+            }
+        };
+        let emf = &mut self.emf;
+        let tier = self.tier;
+        let mut see = |ui: &mut Ui| {
+            if !demo::has(&item.name) {
+                return;
+            }
+            ui.label(RichText::new("See it work").strong().size(17.0));
+            let says = demo::show(ui, &item.name, tier, &Look { emf: *emf, pill }, Vec2::new(ui.available_width(), 210.0));
+            if item.name == "EMF Reader" {
+                ui.horizontal(|ui| {
+                    ui.label("Level");
+                    for n in 1..=5 {
+                        ui.selectable_value(emf, n, RichText::new(format!(" {n} ")).size(15.0));
+                    }
+                });
+            }
+            // Always two lines, so the page does not jump.
+            ui.allocate_ui(Vec2::new(ui.available_width(), 38.0), |ui| {
+                ui.set_min_height(38.0);
+                ui.label(RichText::new(says).size(14.0));
+            });
+            ui.label(RichText::new("a drawing, not a game picture").size(11.5).weak());
+        };
+        if two {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 20.0;
+                for left in [true, false] {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.set_width(half);
+                        if left { see(ui) } else { steps(ui) }
+                    });
+                }
+            });
+        } else {
+            steps(ui);
+            ui.add_space(8.0);
+            see(ui);
+        }
+        let sounds = items::sounds(&item.name, self.tier);
+        if !sounds.is_empty() {
+            ui.add_space(10.0);
+            ui.label(RichText::new("Hear it").strong().size(17.0));
+            if item.name == "Spirit Box" {
+                ui.label("What the ghost says back. The words are the same for every ghost, only the Deogen has its own.");
+            }
+            voices.buttons(ui, sounds, &g.data, &g.scripts);
+        }
+        let shots = items::pictures(&item.name, self.tier);
+        if !shots.is_empty() {
+            ui.add_space(10.0);
+            ui.label(RichText::new("What to look for").strong().size(17.0));
+            album.rows(ui, &g.data, &shots, 150.0);
+        }
+        if !t.about.is_empty() {
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new("The game's own text").id_salt((&item.name, t.tier)).show(ui, |ui| ui.label(t.about.trim()));
+        }
+    }
+
+    /// The tiers next to each other, large enough to recognise them.
+    fn cards(&mut self, ui: &mut Ui, item: &Item, level: i32, data: &Path, album: &mut Album) {
+        let gap = 10.0;
+        let n = item.tiers.len().max(1) as f32;
+        let each = ((ui.available_width() - gap * (n - 1.0)) / n).min(330.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (k, t) in item.tiers.iter().enumerate() {
+                let tall = each * 0.56;
+                let (area, touch) = ui.allocate_exact_size(Vec2::new(each, tall + 66.0), Sense::click());
+                let v = ui.visuals().clone();
+                let on = self.tier == k;
+                ui.painter().rect_filled(area, 6.0, if touch.hovered() { v.widgets.hovered.weak_bg_fill } else { v.faint_bg_color });
+                let picture = Rect::from_min_size(area.min, Vec2::new(each, tall)).shrink(3.0);
+                ui.painter().rect_filled(picture, 4.0, Color32::BLACK);
+                if let Some(icon) = &t.icon {
+                    album.icon(ui, data, &Key::Icon(icon.clone()), picture.shrink(4.0));
+                }
+                let paint = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+                let have = level > 0 && t.level <= level;
+                let left = area.min.x + 10.0;
+                paint.text(egui::pos2(left, picture.max.y + 14.0), Align2::LEFT_CENTER, format!("Tier {}", roman(t.tier)), FontId::proportional(16.0), v.strong_text_color());
+                let gate = if t.level == 0 { "from the start".to_owned() } else { format!("level {}", t.level) };
+                paint.text(egui::pos2(area.max.x - 10.0, picture.max.y + 14.0), Align2::RIGHT_CENTER, gate, FontId::proportional(13.0), if have { GREEN } else if level > 0 { AMBER } else { v.text_color() });
+                let mut line = if t.upgrade > 1 { format!("unlock {}", money(t.upgrade)) } else { "no unlock price".to_owned() };
+                if t.most > 0 {
+                    line = format!("{line}, max {}", t.most);
+                }
+                paint.text(egui::pos2(left, picture.max.y + 34.0), Align2::LEFT_CENTER, line, FontId::proportional(12.5), v.weak_text_color());
+                paint.text(egui::pos2(left, picture.max.y + 51.0), Align2::LEFT_CENTER, format!("{} each{}", money(t.cost), if t.consumable { ", used up" } else { "" }), FontId::proportional(12.5), v.weak_text_color());
+                if on {
+                    ui.painter().rect_stroke(area, 6.0, egui::Stroke::new(2.0, AMBER), egui::StrokeKind::Inside);
+                }
+                if touch.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.tier = k;
+                }
+            }
+        });
     }
 }
 
 fn roman(tier: i32) -> &'static str {
     match tier {
-        0 | 1 => "I",
+        1 => "I",
         2 => "II",
         3 => "III",
-        _ => "",
+        _ => "?",
     }
 }
 
-fn details(ui: &mut Ui, item: &Item, level: i32) {
-    ui.label(RichText::new(&item.name).strong().size(22.0));
-    for t in &item.tiers {
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Tier {}", roman(t.tier))).strong().size(16.0));
-            if level > 0 && t.level > level {
-                ui.colored_label(AMBER, format!("{} levels to go", t.level - level));
-            }
-        });
-        let mut line = vec![if t.level > 0 { format!("level {}", t.level) } else { "from the start".into() }];
-        if t.upgrade > 0 {
-            line.push(format!("unlock once {}", money(t.upgrade)));
-        }
-        line.push(format!("{} each", money(t.cost)));
-        if t.most > 0 {
-            line.push(format!("up to {} in the van", t.most));
-        }
-        if t.consumable {
-            line.push("used up".into());
-        }
-        ui.label(line.join(", "));
-        for (good, name, value) in &t.features {
-            ui.colored_label(if *good { GREEN } else { ui.visuals().weak_text_color() }, format!("{} {name}{}{value}", if *good { "+" } else { "\u{2212}" }, if value.is_empty() { "" } else { ": " }));
-        }
-        if !t.about.is_empty() {
-            egui::CollapsingHeader::new("How it works").id_salt((&item.name, t.tier)).show(ui, |ui| ui.label(t.about.trim()));
-        }
-    }
+/// Who does what for the picked objectives, by team size from 0.
+pub fn fast_plan(picked: &[(i32, bool)], board: &Board, team: usize) -> Vec<(&'static str, Vec<String>)> {
+    let who = [["You", "You", "You", "You"], ["Player 1", "Player 2", "Player 2", "Everyone"], ["Player 2", "Player 1", "Player 3", "Everyone"], ["Player 2", "Player 4", "Player 3", "Everyone"]][team.min(3)];
+    let when = ["On the first walk in", "While you test the room", "In the first hunt", "At the very end"];
+    (0..4).filter_map(|phase| {
+        let lines: Vec<String> = picked.iter().filter(|p| !p.1 && how(p.0).2 as usize == phase).filter_map(|p| {
+            let o = board.side.iter().find(|o| o.kind == p.0)?;
+            let gear = how(p.0).0;
+            Some(format!("{}: {}{}", who[phase], o.text, if gear.is_empty() { String::new() } else { format!(" (bring {})", gear.join(", ")) }))
+        }).collect();
+        (!lines.is_empty()).then_some((when[phase], lines))
+    }).collect()
 }
 
 #[cfg(test)]
@@ -701,13 +870,17 @@ mod tests {
         }
         assert_eq!(together(&[3, 10, 0]).len(), 1);
         assert!(together(&[0, 1, 2]).is_empty());
+        let board = Board { side: vec![Objective { kind: 8, text: "Sanity".into(), level: 0, reward: 0 }, Objective { kind: 6, text: "Motion".into(), level: 0, reward: 0 }], ..Default::default() };
+        let plan = fast_plan(&[(8, false), (6, false)], &board, 1);
+        assert_eq!(plan[0], ("On the first walk in", vec!["Player 1: Motion (bring Motion Sensor)".to_owned()]));
+        assert_eq!(plan[1].0, "At the very end");
     }
 
     #[test]
     fn store_layout() {
         let mut raw = vec![0; 28];
         string(&mut raw, "Test 2");
-        raw.extend([2i32, 2].iter().flat_map(|v| v.to_le_bytes()));
+        raw.extend([2i32, 1].iter().flat_map(|v| v.to_le_bytes()));
         string(&mut raw, "Equipment_EMFReader");
         string(&mut raw, "");
         string(&mut raw, "");

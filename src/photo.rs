@@ -12,8 +12,9 @@ use crate::rules::id;
 use crate::unity::{Cursor, SerializedFile};
 
 const TEXTURE: i32 = 28;
-/// The file with the prints and the example photos.
-const CLUES: &str = "sharedassets3.assets";
+const CUBE: i32 = 89;
+/// The files with the prints, the example photos and the light patterns.
+const CLUES: [&str; 2] = ["sharedassets3.assets", "sharedassets4.assets"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
@@ -59,15 +60,18 @@ fn glow(mut p: Picture) -> Picture {
 
 struct Files {
     data: PathBuf,
-    clues: Option<(SerializedFile, HashMap<String, i64>)>,
+    /// Each opened file with the pictures in it by name.
+    clues: Vec<(SerializedFile, HashMap<String, i64>)>,
     icons: Reader,
 }
 
 impl Files {
     fn named(&mut self, name: &str) -> Res<Picture> {
-        if self.clues.is_none() {
-            let mut f = SerializedFile::open(&self.data.join(CLUES))?;
-            let ids: Vec<(i64, u64, usize)> = f.objects.iter().filter(|o| o.class_id == TEXTURE).map(|o| (o.path_id, o.offset, o.size as usize)).collect();
+        while !self.clues.iter().any(|c| c.1.contains_key(name)) {
+            // The second file is only opened for what the first one lacks.
+            let file = CLUES.get(self.clues.len()).ok_or("the picture is not in the game files")?;
+            let mut f = SerializedFile::open(&self.data.join(file))?;
+            let ids: Vec<(i64, u64, usize)> = f.objects.iter().filter(|o| matches!(o.class_id, TEXTURE | CUBE)).map(|o| (o.path_id, o.offset, o.size as usize)).collect();
             let mut names = HashMap::new();
             for (id, offset, size) in ids {
                 let head = f.read(offset, size.min(120))?;
@@ -75,17 +79,18 @@ impl Files {
                     names.insert(n, id);
                 }
             }
-            self.clues = Some((f, names));
+            self.clues.push((f, names));
         }
-        let (f, names) = self.clues.as_mut().unwrap();
-        let raw = f.raw(*names.get(name).ok_or("the picture is not in the game files")?)?;
-        level::texture(&self.data, &raw, 0)
+        let (f, names) = self.clues.iter_mut().find(|c| c.1.contains_key(name)).unwrap();
+        let raw = f.raw(names[name])?;
+        // Light patterns are much larger than they are shown.
+        level::texture(&self.data, &raw, if name.contains("Cookie") { 2 } else { 0 })
     }
     fn get(&mut self, key: &Key) -> Res<Picture> {
         match key {
             Key::Print(n) => self.named(n).map(glow),
             Key::Photo(n) => self.named(n),
-            Key::Icon(s) => self.icons.sprite(s, 128),
+            Key::Icon(s) => self.icons.sprite(s, 420),
         }
     }
 }
@@ -106,7 +111,7 @@ impl Album {
             let (tell, told) = channel();
             let (ctx, data) = (ctx.clone(), data.to_owned());
             std::thread::spawn(move || {
-                let mut files = Files { icons: Reader::new(&data), data, clues: None };
+                let mut files = Files { icons: Reader::new(&data), data, clues: Vec::new() };
                 for key in asked {
                     let p = files.get(&key).map_err(|e| e.to_string());
                     if tell.send((key, p)).is_err() {
@@ -205,10 +210,11 @@ impl Album {
 
 /// Tries every clue picture, for the `check` command.
 pub fn check(data: &Path) {
-    let mut files = Files { data: data.to_owned(), clues: None, icons: Reader::new(data) };
+    let mut files = Files { data: data.to_owned(), clues: Vec::new(), icons: Reader::new(data) };
     let photos = Evidence::ALL.into_iter().filter_map(example);
+    let lights = ["DOTS 1 Cookie_NOMIPSTREAMING", "DOTS 2 Cookie_NOMIPSTREAMING", "DOTS 3 Cookie_NOMIPSTREAMING"].map(Key::Print);
     let prints = [id::OBAKE, id::WRAITH].into_iter().flat_map(of).map(|p| Key::Print(p.0));
-    for key in photos.chain(prints) {
+    for key in photos.chain(prints).chain(lights) {
         match files.get(&key) {
             Ok(p) => println!("{key:?}: {:?}", p.size),
             Err(e) => println!("{key:?}: failed: {e}"),

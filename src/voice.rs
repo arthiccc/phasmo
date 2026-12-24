@@ -27,6 +27,17 @@ pub enum Kind {
     Whisper,
     DeogenBreath,
     Answer,
+    /// Spirit Box answers by the question they belong to.
+    Where,
+    Age,
+    Mood,
+    Man,
+    Woman,
+    Event,
+    StepWood,
+    StepCarpet,
+    /// Tier from 0, and whether it is the level 5 sound.
+    Emf(usize, bool),
 }
 
 /// Which ghost has a sound no other ghost makes, with an ordinary one to compare it to.
@@ -41,6 +52,7 @@ pub fn of(ghost: i32) -> &'static [(Kind, &'static str)] {
 /// Where one clip is in the game's files.
 #[derive(Clone, Debug, PartialEq)]
 struct Clip {
+    name: String,
     file: String,
     offset: u64,
     size: usize,
@@ -58,7 +70,7 @@ fn pointers(c: &mut Cursor) -> std::io::Result<Vec<Pointer>> {
 /// Reads an AudioClip: only where its data is.
 fn clip(raw: &[u8]) -> Res<Clip> {
     let mut c = Cursor::new(raw);
-    c.string()?;
+    let name = c.string()?;
     // Load type, channels, rate, bits, length, then flags whose number changes with the Unity version.
     c.take(20)?;
     while c.pos + 24 <= raw.len() {
@@ -66,7 +78,7 @@ fn clip(raw: &[u8]) -> Res<Clip> {
         if let Ok(file) = at.string() {
             if file.ends_with(".resource") {
                 let (offset, size) = (at.i64()?, at.i64()?);
-                return Ok(Clip { file: file.rsplit('/').next().unwrap_or(&file).to_owned(), offset: offset as u64, size: usize::try_from(size)? });
+                return Ok(Clip { name, file: file.rsplit('/').next().unwrap_or(&file).to_owned(), offset: offset as u64, size: usize::try_from(size)? });
             }
         }
         c.pos += 4;
@@ -130,29 +142,104 @@ fn box_lists(raw: &[u8], valid: &dyn Fn(Pointer) -> bool) -> Option<[Vec<Pointer
     })
 }
 
+/// Every list of references in an object, in order.
+fn lists(raw: &[u8], valid: &dyn Fn(Pointer) -> bool) -> Vec<Vec<Pointer>> {
+    let mut out = Vec::new();
+    let mut c = Cursor { data: raw, pos: 28 };
+    while c.pos + 4 <= raw.len() {
+        let start = c.pos;
+        match pointers_checked(&mut c, valid).filter(|l| !l.is_empty()) {
+            Some(l) => out.push(l),
+            None => c.pos = start + 4,
+        }
+    }
+    out
+}
+
+/// The name of the object a script sits on.
+fn object_name(f: &mut SerializedFile, raw: &[u8]) -> Res<String> {
+    let mut c = Cursor::new(raw);
+    c.i32()?;
+    let object = f.raw(c.i64()?)?;
+    let mut c = Cursor::new(&object);
+    let n = c.count()?;
+    c.take(12 * n + 4)?;
+    Ok(c.string()?)
+}
+
 /// Every clip of this kind, from the lists the game's code picks from.
 fn clips(data: &Path, scripts: &HashMap<i64, String>, kind: Kind) -> Res<Vec<Clip>> {
-    if matches!(kind, Kind::BansheeScream | Kind::Whisper) {
+    if matches!(kind, Kind::BansheeScream | Kind::Whisper | Kind::Man | Kind::Woman) {
         let mut f = SerializedFile::open(&data.join("resources.assets"))?;
         let raw = objects(&mut f, scripts, "ParanormalSoundConfiguration").map_err(text)?.into_iter().next().ok_or("the list of ghost sounds is gone")?;
         let (mut c, _) = crate::game::fields(&raw)?;
-        let (mut male, female, banshee) = (pointers(&mut c)?, pointers(&mut c)?, pointers(&mut c)?);
-        male.extend(female);
-        return follow(data, &mut f, if kind == Kind::Whisper { &male } else { &banshee }, true);
+        let (male, female, banshee) = (pointers(&mut c)?, pointers(&mut c)?, pointers(&mut c)?);
+        let list = match kind {
+            Kind::Man => male,
+            Kind::Woman => female,
+            Kind::Whisper => [male, female].concat(),
+            _ => banshee,
+        };
+        return follow(data, &mut f, &list, true);
     }
+    let class = match kind {
+        Kind::Emf(..) => "EMFReader",
+        Kind::Event => "GhostAudio",
+        Kind::StepWood | Kind::StepCarpet => "Footstep",
+        _ => "EVPRecorder",
+    };
     for level in 0..200 {
         let path = data.join(format!("level{level}"));
         if !path.is_file() {
             continue;
         }
         let mut f = SerializedFile::open(&path)?;
-        let Some(raw) = objects(&mut f, scripts, "EVPRecorder").map_err(text)?.into_iter().next() else { continue };
         let files = f.externals.len() as i32;
-        let [_, place, about, deogen] = box_lists(&raw, &|(file, id)| (1..=files).contains(&file) && id > 0).ok_or("cannot read the Spirit Box")?;
-        let list = if kind == Kind::DeogenBreath { deogen } else { [place, about].concat() };
-        return follow(data, &mut f, &list, false);
+        let valid = |(file, id): Pointer| (1..=files).contains(&file) && (1..10_000_000).contains(&id);
+        for raw in objects(&mut f, scripts, class).map_err(text)? {
+            let list = match kind {
+                Kind::Emf(tier, five) => {
+                    let name = object_name(&mut f, &raw)?;
+                    if name.split('.').next().unwrap_or_default().trim() != ["EMF Reader I", "EMF Reader II", "EMF Reader III"][tier.min(2)] {
+                        continue;
+                    }
+                    // Its sounds are the last references. Tier 2 has one, the others a normal one and the one for level 5.
+                    let mut last: Vec<Pointer> = Vec::new();
+                    let mut pos = raw.len().saturating_sub(12) & !3;
+                    while pos >= 28 && last.len() < if tier == 1 { 1 } else { 2 } {
+                        let p = Cursor { data: &raw, pos }.ptr()?;
+                        if valid(p) && follow(data, &mut f, &[p], false).is_ok() {
+                            last.push(p);
+                            pos = pos.saturating_sub(8);
+                        }
+                        pos = pos.saturating_sub(4);
+                    }
+                    let at = if five { 0 } else { 1 };
+                    vec![*last.get(at).ok_or("this reader has no such sound")?]
+                }
+                // The training map only has a few of them.
+                Kind::Event => match lists(&raw, &valid).into_iter().find(|l| l.len() > 5) {
+                    Some(l) => l,
+                    None => continue,
+                },
+                // Print pictures come first, then the floors in the game's order: carpet, concrete, wood, each walking and running.
+                Kind::StepCarpet => lists(&raw, &valid).into_iter().nth(1).ok_or("no steps")?,
+                Kind::StepWood => lists(&raw, &valid).into_iter().nth(5).ok_or("no steps")?,
+                _ => {
+                    let [mood, place, about, deogen] = box_lists(&raw, &valid).ok_or("cannot read the Spirit Box")?;
+                    match kind {
+                        Kind::DeogenBreath => deogen,
+                        Kind::Where => place,
+                        Kind::Age => about,
+                        Kind::Mood => mood,
+                        _ => [place, about].concat(),
+                    }
+                }
+            };
+            return follow(data, &mut f, &list, false);
+        }
     }
-    Err("no Spirit Box in the game files".into())
+    Err("this sound is not in the game files".into())
 }
 
 /// Decoded sound.
@@ -311,8 +398,7 @@ pub struct Voices {
 }
 
 impl Voices {
-    pub fn buttons(&mut self, ui: &mut Ui, ghost: i32, data: &Path, scripts: &HashMap<i64, String>) {
-        let sounds = of(ghost);
+    pub fn buttons(&mut self, ui: &mut Ui, sounds: &[(Kind, &str)], data: &Path, scripts: &HashMap<i64, String>) {
         if sounds.is_empty() {
             return;
         }
@@ -322,7 +408,8 @@ impl Voices {
                 self.busy = None;
                 self.says = Some((kind, match done {
                     Ok((list, n)) => {
-                        let says = if list.len() > 1 { format!("{} of {}, press again for the next one", n + 1, list.len()) } else { "from the game's files".into() };
+                        let name = &list[n % list.len()].name;
+                        let says = if list.len() > 1 { format!("{name} ({} of {}, press again for the next one)", n % list.len() + 1, list.len()) } else { name.clone() };
                         self.next.insert(kind, (n + 1) % list.len());
                         self.known.insert(kind, list);
                         says
@@ -366,12 +453,13 @@ impl Voices {
 
 /// Tries every ghost sound, for the `check` command.
 pub fn check(data: &Path, scripts: &HashMap<i64, String>) {
-    for kind in [Kind::BansheeScream, Kind::Whisper, Kind::DeogenBreath, Kind::Answer] {
+    for kind in [Kind::BansheeScream, Kind::Whisper, Kind::DeogenBreath, Kind::Answer, Kind::Where, Kind::Age, Kind::Mood, Kind::Man, Kind::Woman, Kind::Event, Kind::StepWood, Kind::StepCarpet,
+        Kind::Emf(0, false), Kind::Emf(0, true), Kind::Emf(1, true), Kind::Emf(2, false), Kind::Emf(2, true)] {
         match clips(data, scripts, kind) {
             Err(e) => println!("{kind:?}: failed: {e}"),
             Ok(list) => {
                 let bad: Vec<String> = list.iter().filter_map(|c| load(data, c).err().map(|e| e.to_string())).collect();
-                println!("{kind:?}: {} sounds, {} work {}", list.len(), list.len() - bad.len(), bad.first().map_or("", |s| s));
+                println!("{kind:?}: {} sounds ({}), {} work {}", list.len(), list[0].name, list.len() - bad.len(), bad.first().map_or("", |s| s));
             }
         }
     }

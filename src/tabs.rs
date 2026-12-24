@@ -1,6 +1,8 @@
 //! The map, media and random pick pages.
 use crate::game::{Difficulty, Game, Map};
 use crate::rules;
+use crate::gear::{self, Board};
+use crate::photo::Album;
 use crate::level::{self, Floor, Kind, Picture, Room, Sprite, View};
 use crate::place::{self, Pick, Shared, Tool};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
@@ -213,7 +215,7 @@ impl MapTab {
         self.tier = to.min(2) as usize;
     }
 
-    pub fn show(&mut self, ui: &mut Ui, g: &Game, map: &Map) {
+    pub fn show(&mut self, ui: &mut Ui, g: &Game, map: &Map, album: &mut Album) {
         let Some(number) = map.level else {
             ui.colored_label(RED, "This map's level file was not found.");
             return;
@@ -305,10 +307,6 @@ impl MapTab {
             });
             if self.help != Help::Off {
                 ui.separator();
-                ui.label("Tier");
-                for i in 0..3 {
-                    ui.selectable_value(&mut self.tier, i, (i + 1).to_string());
-                }
                 if self.help == Help::Dots && self.tier == 2 {
                     ui.separator();
                     ui.selectable_value(&mut self.flat, false, "on a wall");
@@ -316,6 +314,23 @@ impl MapTab {
                 }
             }
         });
+        // What the tiers look like, with a small drawing of each when pointed at.
+        let item = match self.help {
+            Help::Dots | Help::Reach(0) => "D.O.T.S. Projector",
+            Help::Camera | Help::Reach(1) => "Video Camera",
+            Help::Book => "Ghost Writing Book",
+            Help::Reach(2) => "Photo Camera",
+            Help::Reach(3) => "EMF Reader",
+            Help::Reach(4) => "Spirit Box",
+            Help::Crucifix | Help::Reach(5) => "Crucifix",
+            Help::Reach(6) => "Incense",
+            Help::Reach(7) => "Parabolic Microphone",
+            Help::Reach(8) => "Sound Recorder",
+            _ => "",
+        };
+        if !item.is_empty() {
+            ui.horizontal_wrapped(|ui| crate::gear::tier_pictures(ui, g, album, item, &mut self.tier));
+        }
         // Filled in below, once the mouse position on the map is known.
         let note_at = ui.cursor().min;
         if self.help != Help::Off {
@@ -691,7 +706,7 @@ pub struct GuideTab {
 }
 
 impl GuideTab {
-    pub fn show(&mut self, ui: &mut Ui, map: &Map, d: &Difficulty, blood_moon: bool) {
+    pub fn show(&mut self, ui: &mut Ui, map: &Map, d: &Difficulty, blood_moon: bool, picked: &[(i32, bool)], board: &Board) {
         ui.horizontal_wrapped(|ui| {
             for (i, name) in TEAMS.into_iter().enumerate() {
                 ui.selectable_value(&mut self.team, i, RichText::new(name).size(15.0));
@@ -712,8 +727,28 @@ impl GuideTab {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             // Long lines are hard to follow.
             ui.set_max_width(ui.available_width().min(860.0));
+            // The objectives of this contract, spread over the team.
+            let plan = gear::fast_plan(picked, board, self.team);
+            if !plan.is_empty() {
+                egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(6.0).inner_margin(12.0).show(ui, |ui| {
+                    ui.label(RichText::new("Your objectives, fastest order").strong().size(16.0));
+                    for (when, lines) in plan {
+                        ui.label(RichText::new(when).strong());
+                        for l in lines {
+                            ui.label(format!("\u{2022} {l}"));
+                        }
+                    }
+                    let open: Vec<i32> = picked.iter().filter(|p| !p.1).map(|p| p.0).collect();
+                    for t in gear::together(&open) {
+                        ui.colored_label(Color32::from_rgb(120, 200, 130), t);
+                    }
+                });
+                ui.add_space(8.0);
+            } else if picked.is_empty() {
+                ui.weak("Pick your 3 objectives on the Objectives tab, and their fastest order shows up here.");
+            }
             markdown(ui, section(TEAMS[self.team]), "team");
-            for title in ["Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"] {
+            for title in ["Objectives fast", "Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"] {
                 ui.add_space(10.0);
                 egui::CollapsingHeader::new(RichText::new(title).strong().size(16.0)).default_open(false)
                     .show(ui, |ui| markdown(ui, section(title), title));

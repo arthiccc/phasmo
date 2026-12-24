@@ -159,6 +159,49 @@ Ghost events and abilities take more on top, so treat these as the best case.
 - Everyone needs their own hiding spot before the average gets to 60%.
 - Avoid deaths more than anything. Three survivors lose 15% each, and from Nightmare up the hunt gets longer too.
 
+## Objectives fast
+
+What the game does here is from the game files. The order is advice and has not been tested in matches.
+
+**What the game does**
+
+- You get 3 of 15 objectives, picked at random. Some only show up from a certain level.
+- The ghost does more when average sanity is lower. Alone on Professional it gets an active turn about 1 in 16 times at 100%, and 1 in 4 at 50%.
+- So ghost events, blown out candles, photos of the ghost and hunts all come faster at 50% than at 100%.
+- Under the hunt limit each decision has a 1 in 10 chance to start a hunt. 25 points lower it is 1 in 6.
+
+**The fastest order**
+
+- 1. First walk: put down what works alone. Motion Sensor in the doorway, Parabolic Microphone while you look for the room, Sound Recorder near it.
+- 2. While you test the room: EMF Reader on the floor and photo camera in hand. One reading gives you the photo and maybe EMF 5.
+- 3. Light a Firelight in the ghost's room early and leave it. It only needs time.
+- 4. Put salt in the doorway. A step in it is another different thing for photos.
+- 5. Stay near the room for a ghost event. Have the photo or video camera ready, so one event can finish two objectives.
+- 6. Do the hunt ones in one hunt: get chased, burn incense when the ghost is close, hide until it is over.
+- 7. Sanity below 25% comes last. Turn the lights off, take no pills, and leave as soon as the number is there.
+
+**Things that cost you time**
+
+- A crucifix stops the hunt you need. If you need both, do the crucifix first.
+- Incense before a hunt stops hunts for 90 s. Do not burn it early if you wait for a hunt.
+- Taking pills when you need low sanity or a hunt.
+- Waiting for the ghost at 100% sanity. Turn the lights off in the rooms you work in.
+- 3 unique photos means 3 different things. The same thing again does not count.
+
+**Solo**
+
+- Your sanity is the average, so you control it fully. Lights off speeds everything up.
+- Carry EMF, photo camera and Firelight first. Fetch incense only when you are close to 50%.
+
+**Duo**
+
+- Player 1 places and looks for the room, player 2 does cameras. For the hunt ones player 2 goes alone, so player 1 cannot die.
+
+**Trio and squad**
+
+- One person per objective. Player 3 always has the incense.
+- Two players at 100% in the truck slow down the sanity objective and hunts. Bring everyone inside when you need low sanity, each in a different room with a hiding spot.
+
 ## Placement
 
 Open the Map tab and pick D.O.T.S, Camera, Book or Crucifix next to "Best spot for". Every part of every room gets its own spot, hallways too.

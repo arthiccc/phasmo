@@ -4,12 +4,14 @@ mod app;
 mod art;
 mod ask;
 mod collect;
+mod demo;
 mod dump;
 #[cfg(windows)]
 mod ear;
 mod find;
 mod game;
 mod gear;
+mod items;
 mod level;
 mod photo;
 mod place;

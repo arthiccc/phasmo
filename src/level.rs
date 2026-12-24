@@ -888,6 +888,7 @@ fn decode(format: i32, w: usize, h: usize, data: &[u8]) -> Res<Vec<u8>> {
     let blocks = w.div_ceil(4) * h.div_ceil(4);
     let mut px = vec![0u32; n];
     let pixels: Vec<[u8; 4]> = match format {
+        1 => need(n)?.iter().map(|a| [255, 255, 255, *a]).collect(),
         3 => need(n * 3)?.chunks_exact(3).map(|p| [p[0], p[1], p[2], 255]).collect(),
         4 => need(n * 4)?.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect(),
         5 => need(n * 4)?.chunks_exact(4).map(|p| [p[1], p[2], p[3], p[0]]).collect(),
@@ -947,6 +948,7 @@ pub fn texture(data: &Path, raw: &[u8], halve: u32) -> Res<Picture> {
         let size = match format {
             10 => w.div_ceil(4) * h.div_ceil(4) * 8,
             12 | 25 => w.div_ceil(4) * h.div_ceil(4) * 16,
+            1 => w * h,
             3 => w * h * 3,
             4 | 5 | 14 => w * h * 4,
             _ => break,

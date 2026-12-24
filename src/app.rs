@@ -1120,7 +1120,7 @@ impl App {
         for line in plain::spot(x.id) {
             ui.label(format!("\u{2022} {line}"));
         }
-        self.voices.buttons(ui, x.id, &g.data, &g.scripts);
+        self.voices.buttons(ui, crate::voice::of(x.id), &g.data, &g.scripts);
         if let Some(text) = plain::careful(x.id) {
             ui.add_space(4.0);
             egui::Frame::new().fill(AMBER.gamma_multiply(0.14)).corner_radius(5.0).inner_margin(8.0).show(ui, |ui| {
@@ -1346,11 +1346,11 @@ impl eframe::App for App {
                 ui.separator();
                 match self.tab {
                     Tab::Ghosts => self.ghosts(ui, &g),
-                    Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map]),
+                    Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map], &mut self.album),
                     Tab::Board => self.board.show(ui, &g.board, &g.maps[self.map], &mut self.level, &mut self.ghost_name, &mut self.alone),
-                    Tab::Store => self.store.show(ui, &g, &mut self.level, &mut self.album),
+                    Tab::Store => self.store.show(ui, &g, &mut self.level, &mut self.album, &mut self.voices, g.difficulties[self.difficulty].pill),
                     Tab::Media => self.media.show(ui, &g),
-                    Tab::Guide => self.guide.show(ui, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon),
+                    Tab::Guide => self.guide.show(ui, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon, &self.board.picked, &g.board),
                     Tab::Collect => self.collect.show(ui, &g.items, &g.data),
                     Tab::Speech => self.speech.show(ui, &g.phrases, &g.data),
                     Tab::Roll => {

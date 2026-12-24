@@ -23,7 +23,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **ghost sounds:** play the Banshee scream (all 21 of them) + the Deogen breathing, next to a normal ghost so u hear the difference. straight from ur game files
 - **big table:** speed, hunt sanity, if it speeds up when it sees u, incense time, and 1 thing to remember per ghost. wider window = more columns
 - **objectives:** looks like the corkboard in the van. pin ur 3, each gets a note w/ what to bring + how. tick them off there or on the side
-- **store:** every item + tier, level, price, what it does. type ur level to see what's next
+- **store:** big pics of all 3 tiers, what each item is for in easy words, little moving drawings of how it works, the real sounds (EMF beeps, Spirit Box answers, ghost voices). type ur level to see what's next
 - **pics of the clues:** Obake's six finger prints next to normal ones, example photos of the evidence. from ur game files, nothing extra to download
 - **careful:** clues that are luck say so. six fingers is only 1 in 6 prints
 - **search:** type whatever u know. `wrath` finds Wraith, `2.5` or `>2` = speed, `60%` = who hunts that early, `orb dots` or `box no emf` = evidence, `salt` or `candle` = clue. mix them, typos are ok, best match first
