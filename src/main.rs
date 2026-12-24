@@ -17,6 +17,7 @@ mod sound;
 mod speech;
 mod tabs;
 mod unity;
+mod voice;
 
 use std::path::Path;
 
@@ -82,6 +83,7 @@ fn check(dir: &Path) {
         }
         println!("{set}: {good} pictures, {bare} without{}", bad.iter().map(|b| format!("\n  {b}")).collect::<String>());
     }
+    voice::check(&g.data, &g.scripts);
     for m in &g.maps {
         println!("{}: level {:?}", m.name, m.level);
         let Some(level) = m.level else { continue };

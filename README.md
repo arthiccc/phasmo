@@ -18,6 +18,8 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 
 - **ghosts:** click an evidence (or press its key) and the list shrinks, also on difficulties that hide some. right click or the cross = its not that one. the small number = ghosts left if u find it
 - **one page per ghost:** in plain words, what to find and how, how to spot it, what it does in a hunt, how to stay safe, and how to recognise it w/ 0 evidence. the exact numbers + journal text fold out below
+- **ghost sounds:** play the Banshee scream (all 21 of them) + the Deogen breathing, next to a normal ghost so u hear the difference. straight from ur game files
+- **big table:** speed, hunt sanity, if it speeds up when it sees u, incense time, and 1 thing to remember per ghost. wider window = more columns
 - **search:** type whatever u know. `wrath` finds Wraith, `2.5` or `>2` = speed, `60%` = who hunts that early, `orb dots` or `box no emf` = evidence, `salt` or `candle` = clue. mix them, typos are ok, best match first
 - **hunt sanity:** it hunted at 65%? everything that can't is gone
 - **maps:** the game's own maps, floor by floor, w/ every possible breaker + cursed item spot, hiding spots, closets, keys, sinks, light switches, room names. restricted contracts too
@@ -103,3 +105,5 @@ if it doesn't find the game, paste the folder's path in the box.
 build urself: `cargo build --release`. or don't, github actions builds the exe on every push.
 
 not affiliated w/ Kinetic Games. the game's data, text, maps, pictures and models are theirs, and are read from ur own copy.
+
+sound decoding: [lewton](https://github.com/RustAudio/lewton) (MIT/Apache), vorbis headers made with libvorbis (BSD) from the settings list in [python-fsb5](https://github.com/HearthSim/python-fsb5) (MIT)

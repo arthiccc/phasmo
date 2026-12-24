@@ -3,6 +3,7 @@ use crate::game::{self, Evidence, Game};
 use crate::plain;
 use crate::rules::{self, Mark};
 use crate::sound::Sound;
+use crate::voice::Voices;
 use crate::collect::CollectTab;
 use crate::speech::SpeechTab;
 use crate::tabs::{GuideTab, MapTab, MediaTab, RollTab};
@@ -221,6 +222,7 @@ pub struct App {
     collect: CollectTab,
     guide: GuideTab,
     sound: Sound,
+    voices: Voices,
     muted: bool,
     /// When the sounds were last checked against the timers.
     checked: Instant,
@@ -348,6 +350,7 @@ impl App {
             collect: CollectTab::load(&get("collected").unwrap_or_default()),
             guide: GuideTab::default(),
             sound: Sound::new(),
+            voices: Voices::default(),
             muted: get("muted").is_some_and(|s| s == "true"),
             checked: Instant::now(),
         }
@@ -917,7 +920,7 @@ impl App {
         let wide = ui.available_width() > 620.0;
         let height = ui.available_height();
         if wide {
-            let half = (ui.available_width() * 0.5).min(520.0);
+            let half = (ui.available_width() * 0.57).min(960.0);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(half, height), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width(half);
@@ -941,19 +944,30 @@ impl App {
         const ROW: f32 = 21.0;
         let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
         let speed_at = CHIPS + 3.0 * CHIP + 8.0;
-        let hunt_at = |w: f32| w - 6.0;
         let font = FontId::proportional(14.0);
 
         let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), egui::Sense::hover());
         let width = head.width() - 10.0; // room for the scroll bar
-        let areas = [(Sort::Name, "Ghost", 0.0, CHIPS), (Sort::Speed, "m/s", speed_at, speed_at + 80.0), (Sort::Hunt, "Hunts at", width - 80.0, width)];
-        for (sort, name, from, to) in areas {
+        // More columns as the window gets wider.
+        let hunt_at = speed_at + 96.0;
+        let sight_at = hunt_at + 84.0;
+        let smudge_at = sight_at + 70.0;
+        let tell_at = smudge_at + 62.0;
+        let (sight, smudge, tell) = (width >= smudge_at, width >= tell_at, width >= tell_at + 150.0);
+        let areas = [
+            (Some(Sort::Name), "Ghost", 0.0, CHIPS, true, "Click to sort"),
+            (Some(Sort::Speed), "m/s", speed_at, hunt_at, true, "How fast it is when it hunts. Click to sort"),
+            (Some(Sort::Hunt), "Hunts at", hunt_at, sight_at, true, "It can hunt when the team's sanity is this low. Click to sort"),
+            (None, "Sees you", sight_at, smudge_at, sight, "Whether it gets faster and faster while it sees you in a hunt"),
+            (None, "Incense", smudge_at, tell_at, smudge, "How long it cannot start a hunt after incense"),
+            (None, "How to tell", tell_at, width, tell, "The one thing to remember about it"),
+        ];
+        for (sort, name, from, to, _, hint) in areas.into_iter().filter(|a| a.4) {
             let area = egui::Rect::from_min_max(head.min + Vec2::new(from, 0.0), egui::pos2(head.min.x + to, head.max.y));
-            let r = ui.interact(area, ui.scope_id().with(name), egui::Sense::click()).on_hover_text("Click to sort");
-            let c = if self.sort == sort { AMBER } else if r.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
-            let (at, side) = if sort == Sort::Hunt { (egui::pos2(area.max.x - 6.0, area.center().y), Align2::RIGHT_CENTER) } else { (egui::pos2(area.min.x + 6.0, area.center().y), Align2::LEFT_CENTER) };
-            ui.painter().text(at, side, name, FontId::proportional(12.0), c);
-            if r.clicked() {
+            let r = ui.interact(area, ui.scope_id().with(name), if sort.is_some() { egui::Sense::click() } else { egui::Sense::hover() }).on_hover_text(hint);
+            let c = if sort == Some(self.sort) { AMBER } else if sort.is_some() && r.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+            ui.painter().text(egui::pos2(area.min.x + 6.0, area.center().y), Align2::LEFT_CENTER, name, FontId::proportional(12.0), c);
+            if let Some(sort) = sort.filter(|_| r.clicked()) {
                 self.sort = sort;
             }
         }
@@ -981,7 +995,20 @@ impl App {
                     paint.text(area.center(), Align2::CENTER_CENTER, name, FontId::proportional(11.5), ink);
                 }
                 paint.text(at(speed_at + 6.0), Align2::LEFT_CENTER, speed_text(x.id, factor), font.clone(), plain);
-                paint.text(at(hunt_at(width)), Align2::RIGHT_CENTER, hunt_text(x.id), font.clone(), weak);
+                paint.text(at(hunt_at + 6.0), Align2::LEFT_CENTER, hunt_text(x.id), font.clone(), plain);
+                // What differs from most ghosts stands out.
+                if sight {
+                    let faster = rules::speed(x.id).sight;
+                    paint.text(at(sight_at + 6.0), Align2::LEFT_CENTER, if faster { "faster" } else { "same" }, font.clone(), if faster { weak } else { plain });
+                }
+                if smudge {
+                    let s = rules::smudge(x.id);
+                    paint.text(at(smudge_at + 6.0), Align2::LEFT_CENTER, format!("{s:.0} s"), font.clone(), if s == 90.0 { weak } else { plain });
+                }
+                if tell {
+                    let area = row.with_min_x(row.min.x + tell_at);
+                    paint.with_clip_rect(area.intersect(paint.clip_rect())).text(at(tell_at + 6.0), Align2::LEFT_CENTER, plain::tell(x.id), FontId::proportional(13.5), plain);
+                }
                 if touch.clicked() {
                     self.selected = Some(x.id);
                 }
@@ -991,7 +1018,7 @@ impl App {
                 if on && ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::W) || i.key_pressed(Key::S)) {
                     touch.scroll_to_me(None);
                 }
-                touch.on_hover_text(*rules::abilities(x.id).first().unwrap_or(&""));
+                touch.on_hover_text(plain::tell(x.id));
             }
             ui.add_space(4.0);
             ui.weak("right click a ghost to rule it out");
@@ -1057,6 +1084,7 @@ impl App {
         for line in plain::spot(x.id) {
             ui.label(format!("\u{2022} {line}"));
         }
+        self.voices.buttons(ui, x.id, &g.data, &g.scripts);
         head(ui, "When it hunts");
         ui.label(format!("\u{2022} {}", plain::danger(x.id)));
         ui.label(format!("\u{2022} {}", plain::speed(x.id)));

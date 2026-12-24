@@ -153,7 +153,7 @@ fn known(word: &str) -> Option<Ask> {
 
 /// Everything written about a ghost, as words.
 fn clues(ghost: i32) -> impl Iterator<Item = String> {
-    let lines = rules::abilities(ghost).iter().chain(plain::spot(ghost)).copied().chain([plain::safe(ghost), rules::speed(ghost).note, rules::hunt(ghost).note]);
+    let lines = rules::abilities(ghost).iter().chain(plain::spot(ghost)).copied().chain([plain::safe(ghost), plain::tell(ghost), rules::speed(ghost).note, rules::hunt(ghost).note]);
     lines.flat_map(|l| l.split(|c: char| !c.is_alphanumeric()).map(squash).filter(|w| w.len() > 2).collect::<Vec<_>>())
 }
 

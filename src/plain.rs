@@ -30,7 +30,7 @@ pub fn spot(ghost: i32) -> &'static [&'static str] {
         id::DEMON => &["It hunts early and often, even when everyone is still calm."],
         id::YUREI => &["It can close a door all the way and take sanity from people close by."],
         id::ONI => &["When it hunts, you see it more than other ghosts. It blinks fast.", "It is busier when people are near it."],
-        id::YOKAI => &["It gets busier and hunts earlier when people talk in its room.", "When it hunts, it only hears you from very close."],
+        id::YOKAI => &["It gets busier and hunts earlier when people talk in its room.", "When it hunts, it only hears you from very close.", "Play the music box. It sings along only when it is very close to it."],
         id::HANTU => &["It is fast in cold rooms and slow in warm rooms.", "With the power off, you can see its breath when it hunts.", "It never turns the breaker on."],
         id::GORYO => &["You only see it in the D.O.T.S when nobody is in the room. Put a video camera there and watch from the truck.", "Its D.O.T.S figure never leaves its own room."],
         id::MYLING => &["When it hunts, you hear its steps only when it is close. Others you hear from far away.", "It makes more strange sounds than others."],
@@ -40,7 +40,7 @@ pub fn spot(ghost: i32) -> &'static [&'static str] {
         id::OBAKE => &["Look at its hand prints with the UV light. Some have six fingers. No other ghost does that.", "When it hunts, it can change its look for a moment."],
         id::MIMIC => &["It copies other ghosts, so its behaviour keeps changing.", "You always find Ghost Orb too, as a fourth evidence."],
         id::MOROI => &["It can curse you. Then your sanity drops fast, even with the lights on.", "The lower the sanity, the faster it is when it hunts."],
-        id::DEOGEN => &["When it hunts, it always knows where you are. It is very fast from far away and very slow when it is near you.", "On the Spirit Box you can hear heavy breathing when you stand close."],
+        id::DEOGEN => &["When it hunts, it always knows where you are. It is very fast from far away and very slow when it is near you.", "Ask it something on the Spirit Box while you stand right next to it. Now and then it answers with heavy breathing."],
         id::THAYE => &["At the start it is very busy and fast. Over time it gets old, slow and calm."],
         id::GALLU => &["Salt, incense and crucifixes make it angry. Then it is faster and hunts earlier.", "While it is angry, it leaves no footprints in salt."],
         id::DAYAN => &["Stand still when it is near and it gets slow. Move and it gets fast."],
@@ -49,6 +49,43 @@ pub fn spot(ghost: i32) -> &'static [&'static str] {
         id::ASWANG => &["It gets fast very quickly when it sees you.", "When it catches someone in a hiding spot, the hunt ends."],
         id::DEILDEGAST => &["It starts very fast. It gets slower each time players touch a different item."],
         _ => &[],
+    }
+}
+
+/// The one thing to remember about each, short enough for a table.
+pub fn tell(ghost: i32) -> &'static str {
+    match ghost {
+        id::SPIRIT => "incense stops its hunts for 3 minutes",
+        id::WRAITH => "never steps in salt",
+        id::PHANTOM => "stays invisible longer when it hunts",
+        id::POLTERGEIST => "throws a whole pile of items at once",
+        id::BANSHEE => "special scream on the parabolic mic",
+        id::JINN => "never turns the breaker off",
+        id::MARE => "never turns a light on",
+        id::REVENANT => "very slow, then very fast when it finds you",
+        id::SHADE => "does nothing while you are in its room",
+        id::DEMON => "can hunt at any sanity",
+        id::YUREI => "shuts a door fully and takes sanity",
+        id::ONI => "easy to see when it hunts",
+        id::YOKAI => "hears you only from very close",
+        id::HANTU => "visible breath, faster in cold rooms",
+        id::GORYO => "D.O.T.S only when nobody is in the room",
+        id::MYLING => "steps can only be heard from close by",
+        id::ONRYO => "blows out 3 candles, then hunts",
+        id::TWINS => "a bit slow or a bit fast, changes per hunt",
+        id::RAIJU => "fast near switched on electronics",
+        id::OBAKE => "six finger prints, changes shape in hunts",
+        id::MIMIC => "always has Ghost Orb as an extra",
+        id::MOROI => "faster when your sanity is low",
+        id::DEOGEN => "always finds you, but is slow up close",
+        id::THAYE => "gets slower and calmer over time",
+        id::GALLU => "salt and incense make it angry",
+        id::DAYAN => "slow when you stand still",
+        id::OBAMBO => "calm or angry, swaps every 2 minutes",
+        id::KORMOS => "faster when it hears you",
+        id::ASWANG => "hunt ends if it catches you hiding",
+        id::DEILDEGAST => "slower for each item you touch",
+        _ => "",
     }
 }
 
@@ -146,7 +183,7 @@ mod tests {
 
     #[test]
     fn every_ghost_is_described() {
-        assert!((0..=30).filter(|i| *i != 24).all(|i| !spot(i).is_empty() && !zero(i).is_empty()));
+        assert!((0..=30).filter(|i| *i != 24).all(|i| !spot(i).is_empty() && !zero(i).is_empty() && (1..46).contains(&tell(i).len())));
     }
 
     #[test]
