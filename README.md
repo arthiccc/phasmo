@@ -27,7 +27,8 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **media money:** what each photo, video and sound pays by tier
 - **random:** picks a map or items for u
 - **speech:** everything the game listens for (spirit box, ouija board, monkey paw, ghost commands), read from ur files. how to say each word, w/ indonesian spelling + the usual accent mistakes. windows can read it to u, and a mic check shows what it understood
-- **collection:** checklist of every id card, badge, achievement, charm, event trophy + lobby piece in ur game version, w/ how to get it and whether its tied to an event. shown w/ the pictures from ur own game files, and the trophies are drawn from the 3d models so u can turn them
+- **collection:** every id card, badge, achievement, charm, event trophy + lobby piece in ur game version as a picture gallery, w/ how to get it (where the game says so) and whether its tied to an event. tick what u have, the app can't see ur account. filter to only what u miss, or hide events, streams + staff stuff
+- **collection pictures:** loaded from ur own game files, none are in this repo. click one to see it large. trophies + lobby pieces are drawn from the game's 3d models, drag to turn them. foil cards also show their shiny layer
 - **team guide:** what to grab each trip w/ 3 slots, solo to squad, so u walk less. also how the ghost decides things, evidence chances and a zero evidence list. plus how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
 
 ![narrowed down to a few ghosts w/ the timers running](docs/narrow.png)
@@ -70,6 +71,7 @@ the F keys also work while u hold shift to run. they dont clash w/ the game's de
 | `Ctrl+S` `Ctrl+W` | easier / harder difficulty |
 | `X` | search names + abilities, enter picks the first |
 | `C` | small window on top |
+| `Esc` | close the large picture, clear the search, or show the shortcuts |
 | `Ctrl +` `Ctrl -` | bigger / smaller text |
 
 evidence order: EMF 5, Spirit Box, Ultraviolet, Ghost Orb, Writing, Freezing, D.O.T.S
@@ -82,11 +84,11 @@ stays on top of the game. play in borderless or windowed.
 
 ## where the numbers come from
 
-- evidence, difficulties, maps, marker spots, money and texts are read from ur install every time the app opens
+- evidence, difficulties, maps, marker spots, money, texts and the collection are read from ur install every time the app opens. pictures load when u scroll to them
 - abilities, speeds, hunt sanity and timers are compiled into the game, so they were read once from its code (0.21.1.0) and live in `src/rules.rs`. other version? the app warns u
 
 after a game update:
-- `phasmo.exe check "<game folder>" > check.txt` tries every map and writes down which ones it couldn't read
+- `phasmo.exe check "<game folder>" > check.txt` tries every map and collection picture and writes down which ones it couldn't read
 - `phasmo.exe dump "<game folder>"` packs what's needed to check the numbers again into a `phasmo-dump` folder
 
 ## run it
@@ -97,4 +99,4 @@ if it doesn't find the game, paste the folder's path in the box.
 
 build urself: `cargo build --release`. or don't, github actions builds the exe on every push.
 
-not affiliated w/ Kinetic Games. the game's data, text and maps are theirs, and are read from ur own copy.
+not affiliated w/ Kinetic Games. the game's data, text, maps, pictures and models are theirs, and are read from ur own copy.
