@@ -167,7 +167,7 @@ Open the Map tab and pick D.O.T.S, Camera, Book or Crucifix next to "Best spot f
 
 - It uses real pathfinding on the walkable floor. It goes around furniture and walks into hallways and other rooms.
 - Most of the time it walks to a random point within 3 m of where it stands.
-- Sometimes it goes far, 5 to 11 m. That happens about 1 in 10 times on Amateur and Intermediate, and 3 in 10 from Professional up. The Goryo never does.
+- Sometimes it goes far, 5 to 11 m. That happens about 2 in 10 times on Amateur and Intermediate, and 3 in 10 from Professional up. The Goryo never does.
 - Between walks it can go back to a random point in its favourite room.
 - The game can count several real rooms as one. In Ridgeview the bedroom, the bathroom, the closet and the room at the far end are all "Master Bedroom". Each piece has the same chance, however small it is.
 
