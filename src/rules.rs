@@ -7,15 +7,21 @@ pub const VERSION: &str = "0.21.1.0";
 /// Ghost ids in the game's own enum.
 pub mod id {
     pub const SPIRIT: i32 = 0;
+    pub const WRAITH: i32 = 1;
+    pub const PHANTOM: i32 = 2;
+    pub const POLTERGEIST: i32 = 3;
     pub const BANSHEE: i32 = 4;
     pub const JINN: i32 = 5;
     pub const MARE: i32 = 6;
     pub const REVENANT: i32 = 7;
     pub const SHADE: i32 = 8;
     pub const DEMON: i32 = 9;
+    pub const YUREI: i32 = 10;
+    pub const ONI: i32 = 11;
     pub const YOKAI: i32 = 12;
     pub const HANTU: i32 = 13;
     pub const GORYO: i32 = 14;
+    pub const MYLING: i32 = 15;
     pub const ONRYO: i32 = 16;
     pub const TWINS: i32 = 17;
     pub const RAIJU: i32 = 18;
@@ -86,7 +92,7 @@ pub fn hunt(ghost: i32) -> Hunt {
         id::BANSHEE => u(50, 50, "uses its target's own sanity, not the average"),
         id::MARE => h(40, 60, "60 with the lights off in its room, 40 with one on"),
         id::SHADE => h(35, 35, ""),
-        id::DEMON => u(70, 70, "a sanity-free hunt was not found in the code, so it is never ruled out here"),
+        id::DEMON => u(70, 70, "its ability can also start a hunt at any sanity"),
         id::YOKAI => h(50, 80, "80 when players talk in its room"),
         id::ONRYO => u(40, 60, "60, or 40 near a flame. Every third flame blown out can start a hunt at any sanity"),
         id::RAIJU => h(50, 65, "65 near active electronics"),
@@ -98,6 +104,50 @@ pub fn hunt(ghost: i32) -> Hunt {
         id::OBAMBO => h(10, 65, "65 aggressive, 10 calm"),
         id::KORMOS => h(50, 70, "70 when someone sprints in its room"),
         _ => h(50, 50, ""),
+    }
+}
+
+/// What sets the ghost apart, most telling first. Speed and hunt sanity have their own notes.
+pub fn abilities(ghost: i32) -> &'static [&'static str] {
+    match ghost {
+        id::SPIRIT => &["Smudging stops its hunts for 180 s instead of 90 s"],
+        id::WRAITH => &["Never steps in salt", "Teleports to within 3 m of a random player and leaves an EMF reading"],
+        id::PHANTOM => &[
+            "Blinks slowly in hunts, once every 1.1 to 2 s (others 0.3 to 1 s)",
+            "Looking at it drains an extra 0.5% sanity per second",
+            "Can walk to a random player and leave an EMF reading",
+        ],
+        id::POLTERGEIST => &["Throws every item near it at once", "Throws an item every 0.5 s in hunts, others only half the time"],
+        id::BANSHEE => &["Hunts one chosen player", "1 in 3 of its whispers is a special scream, heard on a parabolic or sound recorder"],
+        id::JINN => &["Takes 25% sanity from players within 3 m or in its room, only while the breaker is on", "Never turns the breaker off itself"],
+        id::MARE => &["Never turns a light on", "Prefers turning lights off"],
+        id::REVENANT => &["Very slow until it finds someone, then the fastest steady chaser"],
+        id::SHADE => &[
+            "Does no abilities or ghost events while a player is in its room",
+            "Fewer ghost events at high sanity: none at 100%, normal from 50%",
+        ],
+        id::DEMON => &["Can start a hunt at any sanity", "Crucifix range is 1.5 times larger", "Smudging stops its hunts for only 60 s", "Only 20 s between hunts"],
+        id::YUREI => &["Shuts a door fully and takes 15% sanity from players within 7.5 m"],
+        id::ONI => &["Blinks fast in hunts, every 0.3 to 0.6 s, so it is visible more", "Being hit by its ghost event costs 20% sanity instead of 10%", "More active with players near it"],
+        id::YOKAI => &["In hunts it only notices voices and electronics within 2.5 m (others 7.5 m)", "Talking in its room makes it more active"],
+        id::HANTU => &["Visible breath in hunts while the breaker is off", "Never turns the breaker on"],
+        id::GORYO => &["D.O.T.S only shows when nobody is in its room", "Its D.O.T.S stays inside its favourite room"],
+        id::MYLING => &["Its hunt sounds carry 12 m instead of 20 m", "Makes paranormal sounds more often"],
+        id::ONRYO => &["A flame within 4 m is blown out instead of starting a hunt", "Every third flame it blows out can start a hunt", "Never relights a fire by itself"],
+        id::TWINS => &["Interacts in two places at once", "The faster twin can start its hunt from the far spot"],
+        id::RAIJU => &["Disrupts electronics from 1.5 times as far away"],
+        id::OBAKE => &["1 in 6 of its fingerprints has six fingers", "Leaves no fingerprint 25% of the time", "Its ability makes all fingerprints fade twice as fast", "Changes shape for a moment in hunts"],
+        id::MIMIC => &["Always shows ghost orbs as extra evidence", "Copies another ghost, abilities included, and switches every 30 to 120 s"],
+        id::MOROI => &["Curses players: sanity drains twice as fast, even in the light", "Smudging it in a hunt blinds it for 7 s instead of 5 s"],
+        id::DEOGEN => &["Always knows where players are, so hiding fails", "Blinks fast in hunts, every 0.3 to 0.6 s", "Gives a special breathing sound on the Spirit Box"],
+        id::THAYE => &["Gets slower, calmer and hunts later as it ages, up to 10 times", "Tries to age every 1 to 2 minutes near players"],
+        id::GALLU => &["Salt, smudges and crucifixes enrage it", "Leaves no salt footprint while enraged", "Crucifix range is smaller when enraged, larger when weakened"],
+        id::DAYAN => &["Reacts to players moving within 10 m: moving speeds it up, standing still slows it down"],
+        id::OBAMBO => &["Swaps between calm and aggressive every 2 minutes", "Hunts that start while aggressive are 20% shorter"],
+        id::KORMOS => &["Hunts by hearing: 10 m crouched, 15 m walking, 30 m sprinting"],
+        id::ASWANG => &["Its hunt ends if it catches a player in a hiding spot", "Its next hunt heads for that player first"],
+        id::DEILDEGAST => &["Slows down for each different item players touch", "Resets to full speed after a hunt"],
+        _ => &[],
     }
 }
 
@@ -180,6 +230,11 @@ mod tests {
         found.iter().for_each(|e| m[*e as usize - 1] = Mark::Found);
         out.iter().for_each(|e| m[*e as usize - 1] = Mark::RuledOut);
         m
+    }
+
+    #[test]
+    fn every_ghost_has_an_ability() {
+        assert!((0..=30).filter(|i| *i != 24).all(|i| !abilities(i).is_empty()));
     }
 
     #[test]

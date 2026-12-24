@@ -343,7 +343,15 @@ impl App {
                 let range = |a: f32, b: f32| if a == b { format!("{a:.2}") } else { format!("{a:.2} to {b:.2}") };
                 let hunts = if h.min == h.max { format!("{}%", h.max) } else { format!("{} to {}%", h.min, h.max) };
                 ui.weak(format!("{} m/s   hunts at {hunts} sanity", range(s.min * factor, s.max * factor)));
-                if open {
+                let abilities = rules::abilities(x.id);
+                if !open {
+                    ui.label(*abilities.first().unwrap_or(&""));
+                } else {
+                    ui.strong("Signature abilities");
+                    for a in abilities {
+                        ui.label(format!("\u{2022} {a}"));
+                    }
+                    ui.separator();
                     if !s.note.is_empty() {
                         ui.label(format!("Speed (before difficulty): {}.", s.note));
                     }
