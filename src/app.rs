@@ -1,7 +1,7 @@
 use crate::game::{self, Evidence, Game};
 use crate::rules::{self, Mark};
 use crate::sound::Sound;
-use crate::tabs::{MapTab, MediaTab, RollTab};
+use crate::tabs::{GuideTab, MapTab, MediaTab, RollTab};
 use eframe::egui::{self, Align2, Color32, FontId, Key, RichText, Ui, Vec2};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -41,6 +41,7 @@ enum Tab {
     Map,
     Media,
     Roll,
+    Guide,
 }
 
 const KEYS: [(Action, Code, &str); 7] = [
@@ -60,8 +61,8 @@ fn evidence_key(i: usize) -> HotKey {
     HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), EVIDENCE_KEYS[i])
 }
 
-const TABS: [(Tab, &str, &str); 4] =
-    [(Tab::Ghosts, "Ghosts", "G"), (Tab::Map, "Map", "M"), (Tab::Media, "Media money", "P"), (Tab::Roll, "Random", "R")];
+const TABS: [(Tab, &str, &str); 5] =
+    [(Tab::Ghosts, "Ghosts", "G"), (Tab::Map, "Map", "M"), (Tab::Media, "Media money", "P"), (Tab::Roll, "Random", "R"), (Tab::Guide, "Team guide", "T")];
 
 const HELP: [(&str, &[(&str, &str)]); 3] = [
     ("Anywhere, also while you play", &[
@@ -82,7 +83,7 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
         ("Z", "undo, also after a reset"),
     ]),
     ("Window", &[
-        ("G  M  P  R", "ghosts, map, media money, random"),
+        ("G  M  P  R  T", "ghosts, map, media money, random, guide"),
         ("[  ]", "previous / next map"),
         ("-  =", "easier / harder difficulty"),
         ("Page Up / Page Down", "floors on the map"),
@@ -188,6 +189,7 @@ pub struct App {
     map_tab: MapTab,
     media: MediaTab,
     roll: RollTab,
+    guide: GuideTab,
     sound: Sound,
     muted: bool,
     /// When the sounds were last checked against the timers.
@@ -258,6 +260,7 @@ impl App {
             map_tab: MapTab::default(),
             media: MediaTab::default(),
             roll: RollTab::default(),
+            guide: GuideTab::default(),
             sound: Sound::new(),
             muted: get("muted").is_some_and(|s| s == "true"),
             checked: Instant::now(),
@@ -430,6 +433,7 @@ impl App {
                 Key::M => self.tab = Tab::Map,
                 Key::P => self.tab = Tab::Media,
                 Key::R => self.tab = Tab::Roll,
+                Key::T => self.tab = Tab::Guide,
                 Key::OpenBracket => self.map = (self.map + maps - 1) % maps,
                 Key::CloseBracket => self.map = (self.map + 1) % maps,
                 Key::Minus => self.difficulty = self.difficulty.saturating_sub(1),
@@ -982,6 +986,7 @@ impl eframe::App for App {
                     Tab::Ghosts => self.ghosts(ui, &g),
                     Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map]),
                     Tab::Media => self.media.show(ui, &g),
+                    Tab::Guide => self.guide.show(ui, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon),
                     Tab::Roll => {
                         if let Some(m) = self.roll.show(ui, &g) {
                             self.map = m;

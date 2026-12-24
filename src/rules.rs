@@ -212,6 +212,16 @@ pub fn possible(ghost: &Ghost, marks: &[Mark; 7], shown: usize) -> bool {
     needed <= shown && shown <= open && !kept.is_some_and(|e| mark(e) == Mark::RuledOut)
 }
 
+/// Sanity lost per second in the dark, after the setup phase. Playing alone halves it.
+pub fn drain(map_size: i32, d: &Difficulty, blood_moon: bool, solo: bool) -> f32 {
+    let base = match map_size {
+        0 => 0.12,
+        1 => 0.08,
+        _ => 0.05,
+    };
+    base * (d.drain + if blood_moon { 1.0 } else { 0.0 }) * if solo { 0.5 } else { 1.0 }
+}
+
 /// Multiplier on every ghost speed.
 pub fn speed_factor(d: &Difficulty, blood_moon: bool) -> f32 {
     d.ghost_speed * if blood_moon { BLOOD_MOON } else { 1.0 }
@@ -230,6 +240,17 @@ mod tests {
         found.iter().for_each(|e| m[*e as usize - 1] = Mark::Found);
         out.iter().for_each(|e| m[*e as usize - 1] = Mark::RuledOut);
         m
+    }
+
+    #[test]
+    fn dark_drain() {
+        let d = Difficulty {
+            name: String::new(), pill: 30, start_sanity: 100, drain: 2.0, player_speed: 1.0, evidence: 3,
+            hunt_length: Level::Low, grace: 3, ghost_speed: 1.0, setup: 0,
+        };
+        assert!((50.0 / drain(0, &d, false, false) - 208.3).abs() < 0.1);
+        assert!((50.0 / drain(0, &d, false, true) - 416.7).abs() < 0.1);
+        assert!((drain(2, &d, true, false) - 0.15).abs() < 1e-6);
     }
 
     #[test]

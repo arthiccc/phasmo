@@ -1,5 +1,6 @@
 //! The map, media and random pick pages.
-use crate::game::{Game, Map};
+use crate::game::{Difficulty, Game, Map};
+use crate::rules;
 use crate::level::{self, Kind, Picture, Sprite, View};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::HashMap;
@@ -357,9 +358,102 @@ impl RollTab {
     }
 }
 
+const GUIDE: &str = include_str!("../docs/guide.md");
+/// Guide sections in the order of the team size buttons.
+const TEAMS: [&str; 4] = ["Solo", "Duo", "Trio", "Squad"];
+
+/// The text of one "## " section.
+fn section(title: &str) -> &'static str {
+    GUIDE.split("\n## ").find_map(|s| s.strip_prefix(title)?.strip_prefix('\n')).unwrap_or_default()
+}
+
+/// Draws the bits of markdown the guide uses: bold lines, lists and one kind of table.
+fn markdown(ui: &mut Ui, text: &str, salt: &str) {
+    let rows: Vec<&str> = text.lines().filter(|l| l.starts_with('|') && !l.starts_with("|---")).collect();
+    let mut drawn = false;
+    for line in text.lines() {
+        if line.starts_with('|') {
+            if !std::mem::replace(&mut drawn, true) {
+                egui::Grid::new(("guide", salt)).striped(true).spacing([16.0, 4.0]).show(ui, |ui| {
+                    for (i, row) in rows.iter().enumerate() {
+                        for cell in row.trim_matches('|').split('|') {
+                            let cell = RichText::new(cell.trim());
+                            ui.label(if i == 0 { cell.strong() } else { cell });
+                        }
+                        ui.end_row();
+                    }
+                });
+            }
+        } else if let Some(item) = line.strip_prefix("- ") {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.label("\u{2022} ");
+                match item.strip_prefix("**").and_then(|s| s.split_once("**")) {
+                    Some((name, rest)) => {
+                        ui.strong(name);
+                        ui.label(rest);
+                    }
+                    None => {
+                        ui.label(item);
+                    }
+                }
+            });
+        } else if let Some(head) = line.strip_prefix("**").and_then(|s| s.strip_suffix("**")) {
+            ui.add_space(6.0);
+            ui.label(RichText::new(head).strong().color(Color32::from_rgb(230, 180, 90)));
+        } else if !line.trim().is_empty() {
+            ui.label(line);
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct GuideTab {
+    team: usize,
+}
+
+impl GuideTab {
+    pub fn show(&mut self, ui: &mut Ui, map: &Map, d: &Difficulty, blood_moon: bool) {
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in TEAMS.into_iter().enumerate() {
+                ui.selectable_value(&mut self.team, i, RichText::new(name).size(15.0));
+            }
+        });
+        // The numbers for what is picked on the left.
+        let rate = rules::drain(map.size, d, blood_moon, self.team == 0);
+        let line = if d.start_sanity > 50 && rate > 0.0 {
+            let s = ((d.start_sanity - 50) as f32 / rate).round() as i32;
+            format!("{}:{:02} in the dark until you are at 50%", s / 60, s % 60)
+        } else {
+            "you start at 50% or lower, so it can hunt right away".to_owned()
+        };
+        ui.label(RichText::new(line).strong().size(17.0));
+        ui.weak(format!("{}, {}{}. One pill gives +{}, which is +{:.0} on the average.",
+            map.name, d.name, if blood_moon { ", Blood Moon" } else { "" }, d.pill, d.pill as f32 / (self.team + 1) as f32));
+        ui.separator();
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            markdown(ui, section(TEAMS[self.team]), "team");
+            for title in ["Ghosts that change with team size", "By difficulty", "Everyone"] {
+                ui.add_space(10.0);
+                egui::CollapsingHeader::new(RichText::new(title).strong().size(16.0)).default_open(true)
+                    .show(ui, |ui| markdown(ui, section(title), title));
+            }
+            ui.add_space(8.0);
+            ui.weak("\"What the game does\" is read from the game files. \"What to do\" is advice built on it, not tested in matches.");
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_sections_exist() {
+        for title in TEAMS.into_iter().chain(["Ghosts that change with team size", "By difficulty", "Everyone"]) {
+            assert!(section(title).len() > 100, "{title}");
+        }
+    }
 
     #[test]
     fn rewards() {

@@ -8,7 +8,7 @@ one exe, no install. open the newest build, scroll down, grab `phasmo-windows` (
 
 **find the ghost. offline. one exe.**
 
-every number comes from ur own game files, nothing from a wiki. no server, no account, works w/o internet. it only reads files on disk, it never touches the running game or its memory.
+every number comes from ur own game files, nothing from a wiki. the tips in the team guide are advice built on those numbers. no server, no account, works w/o internet. it only reads files on disk, it never touches the running game or its memory.
 
 same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3](https://github.com/arthiccc/bg3). built w/ Claude.
 
@@ -22,8 +22,11 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **footsteps:** tap along to get the m/s, or play steps at any speed to compare. calibrate it once first
 - **media money:** what each photo, video and sound pays by tier
 - **random:** picks a map or items for u
+- **team guide:** how to minmax solo, duo, trio or squad, w/ how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
 
 ![narrowed down to a few ghosts w/ the timers running](docs/narrow.png)
+
+![team guide for solo](docs/guide.png)
 
 ## shortcuts
 
@@ -47,7 +50,7 @@ the first group works while the game has focus, so u never have to alt-tab. pres
 | `X` or right click | rule it out |
 | `/` | search names + abilities, enter picks the first |
 | `Z` | undo, even after a reset (evidence, not timers) |
-| `G` `M` `P` `R` | ghosts, map, media money, random |
+| `G` `M` `P` `R` `T` | ghosts, map, media money, random, team guide |
 | `[` `]` | previous / next map |
 | `-` `=` | easier / harder difficulty |
 | `Page Up` `Page Down` | floors on the map |
