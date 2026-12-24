@@ -4,6 +4,7 @@ mod app;
 mod dump;
 mod game;
 mod level;
+mod place;
 mod rules;
 mod sound;
 mod tabs;
@@ -57,6 +58,10 @@ fn check(dir: &Path) {
                         };
                         println!("  {} floor {}: {} markers, {picture}", v.name, f.number, f.markers.len());
                         if std::env::var_os("PHASMO_MARKERS").is_some() {
+                            for r in &f.rooms {
+                                let show = |p: &[place::Pick]| p.iter().map(|p| format!("{:.0}%", p.share * 100.0)).collect::<Vec<_>>().join("+");
+                                println!("    room {}: dots {} | {} | {}, camera {}, book {}, crucifix {}", r.label, show(&r.picks.dots[0]), show(&r.picks.dots[1]), show(&r.picks.dots[2]), show(&r.picks.camera), show(&r.picks.book), show(&r.picks.crucifix[0]));
+                            }
                             for m in f.markers {
                                 println!("    {:?} {:.3} {:.3} {}", m.kind, m.at[0], m.at[1], m.label);
                             }

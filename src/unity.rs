@@ -10,6 +10,7 @@ pub const PLAYER_SETTINGS: i32 = 129;
 pub const MONO_SCRIPT: i32 = 115;
 pub const BUILD_SETTINGS: i32 = 141;
 pub const BOX_COLLIDER: i32 = 65;
+pub const MESH_COLLIDER: i32 = 64;
 pub const RECT_TRANSFORM: i32 = 224;
 
 pub struct Object {
@@ -23,6 +24,8 @@ pub struct Object {
 
 pub struct SerializedFile {
     file: File,
+    /// The whole file, for those that are read from end to end.
+    loaded: Option<Vec<u8>>,
     index: HashMap<i64, usize>,
     pub objects: Vec<Object>,
     /// File names referenced by file id 1, 2, 3...
@@ -172,7 +175,7 @@ impl SerializedFile {
             externals.push(c.cstr()?);
         }
         let index = objects.iter().enumerate().map(|(i, o)| (o.path_id, i)).collect();
-        Ok(Self { file, index, objects, externals, scripts })
+        Ok(Self { file, loaded: None, index, objects, externals, scripts })
     }
 
     pub fn find(&self, path_id: i64) -> Option<&Object> {
@@ -185,7 +188,20 @@ impl SerializedFile {
         self.read(offset, size)
     }
 
+    /// Keeps the file in memory, which makes thousands of small reads fast.
+    pub fn load(&mut self) -> io::Result<()> {
+        let mut all = Vec::new();
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.read_to_end(&mut all)?;
+        self.loaded = Some(all);
+        Ok(())
+    }
+
     pub fn read(&mut self, offset: u64, size: usize) -> io::Result<Vec<u8>> {
+        if let Some(all) = &self.loaded {
+            let at = offset as usize;
+            return Ok(all.get(at..at + size).ok_or_else(|| bad("unexpected end of data"))?.to_vec());
+        }
         self.file.seek(SeekFrom::Start(offset))?;
         let mut out = vec![0; size];
         self.file.read_exact(&mut out)?;

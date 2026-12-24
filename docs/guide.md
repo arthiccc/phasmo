@@ -40,6 +40,27 @@ Ghost events and abilities take more on top, so treat these as the best case.
 
 ## Solo
 
+**Trip 1: EMF, D.O.T.S, book**
+
+- EMF finds the room. The moment you know it, place D.O.T.S and the book and leave.
+- Those two work without you while you walk back. That is why they go first.
+- On average this trip leaves 4.1 of 30 ghosts, if you wait for all three to react.
+
+**Trip 2: Spirit Box, UV, thermometer**
+
+- Read the temperature on the way in, check doors and switches with UV, then turn the light off and ask the Spirit Box.
+- Now you have tested six of the seven. When all of them had time to react, that is enough to name the ghost. No camera needed.
+
+**Trip 3, only if you stay: incense, igniter, crucifix**
+
+- For photos, objectives or the bones. Go before you are at 60%.
+
+**If you like EMF, camera, Spirit Box first**
+
+- It works, but it is a bit slower: 4.4 ghosts left instead of 4.1, and only the camera works while you walk.
+- Follow it with thermometer, UV and D.O.T.S.
+- Put the camera on the tripod in the truck. You carry both as one item.
+
 **What the game does**
 
 - You lose sanity at half speed.
@@ -49,16 +70,23 @@ Ghost events and abilities take more on top, so treat these as the best case.
 
 **What to do**
 
-- Use the time. You have twice as long as a team on the same map, so skip the rush.
-- Do not stand and wait inside. Leave the book, D.O.T.S and camera in the room, then watch from the truck. You lose nothing out there.
-- That also covers the Shade, which stays quiet while someone is in its room, and the Goryo, which only shows D.O.T.S when the room is empty.
-- Take a pill around 60%, not at 20%. You want to stay above 50%, not recover from below it.
-- Keep incense and an igniter in your hands whenever you are inside below 60%. Nobody can save you.
-- Good three to carry late: incense, igniter, and one evidence tool.
-- Test speed yourself. Tap F9 along with the footsteps from a hiding spot.
-- Start with small maps up to Professional. Medium maps are fine too, since the loss is slower there. Go to Nightmare once you know the hiding spots by heart.
+- Wait in the truck between trips, not in the room. You lose nothing there, and the Shade and Goryo only act in an empty room.
+- Take a pill around 60%, not at 20%.
+- Tier 2 head gear is a light that needs no slot. With it you really have three free slots.
 
 ## Duo
+
+**Trip 1, both go in: six items**
+
+- Player 1: EMF, D.O.T.S, book.
+- Player 2: Spirit Box, UV, thermometer.
+- Player 1 finds the room and places, player 2 tests. Six of seven tested in one trip, which takes a solo player two.
+
+**Trip 2, player 2 only: incense, igniter, crucifix**
+
+- Player 1 goes to the truck, keeps the timers and rests at full sanity.
+- Player 2 puts the crucifix on its spot and stays for photos or hunts.
+- Still no answer? Bring the camera on its tripod instead of the crucifix and check for orbs.
 
 **What the game does**
 
@@ -68,15 +96,28 @@ Ghost events and abilities take more on top, so treat these as the best case.
 
 **What to do**
 
-- One inside, one in the truck. The inside player works, the truck player watches the camera, keeps the timers and calls the evidence.
-- Swap when the inside player gets to about 40%. With a partner at 100% the average is then still 70%.
-- Do not both stand in the ghost room. A Jinn takes 25% and a Yurei 15% from everyone near, so two people there lose twice as much.
-- Split the first trip: one brings EMF, UV and thermometer, the other brings book, D.O.T.S and camera.
-- For a Banshee, compare who it goes for in two hunts. The same player twice while the other was closer is a strong hint.
-- Below 50% average the inside player carries incense, always.
-- If one of you dies, the other loses 15% and becomes the whole average. Finish what you can see and leave.
+- After trip 1 only one person is inside. Swap when that player gets to about 40%.
+- Stand apart. A Jinn takes 25% and a Yurei 15% from everyone near.
+- Both leave for one minute after placing. An empty room is what the Shade and Goryo need.
 
 ## Trio
+
+**One trip, nine items**
+
+- Player 1, finder: EMF, thermometer, Spirit Box.
+- Player 2, placer: D.O.T.S, book, camera on its tripod.
+- Player 3, guard: UV, incense, igniter.
+- That is every evidence tool plus protection, and nobody has to walk twice.
+
+**In the room**
+
+- Player 1 calls the room. Player 2 places on the spots from the map and goes straight to the truck to watch the camera.
+- Player 3 checks doors and switches with UV, then stands by with incense.
+- Player 1 turns the light off and asks the Spirit Box, alone if nobody answers.
+
+**Trip 2, player 3 only: crucifix, salt, photo camera**
+
+- Only for objectives and money.
 
 **What the game does**
 
@@ -85,15 +126,25 @@ Ghost events and abilities take more on top, so treat these as the best case.
 
 **What to do**
 
-- One finder, one placer, one in the truck.
-- The finder goes in with EMF and thermometer and only looks for the room.
-- The placer follows with book, D.O.T.S and camera, sets them up and walks out.
-- The truck player watches cameras, runs the timers and keeps their sanity full. That is the buffer for everyone.
-- After the room is found, only one person stays inside. The other comes back with crucifix and incense.
-- Give pills to whoever goes in next. For the average it does not matter who takes it, but nobody can go over 100%.
-- This is the best size for Insanity. You get a real buffer and still have few people to protect.
+- Keep player 2 in the truck. Their full sanity is the buffer for the other two.
+- After the Spirit Box, everyone leaves for one minute.
 
 ## Squad
+
+**One trip, twelve items**
+
+- Player 1, finder: EMF, thermometer, Spirit Box.
+- Player 2, placer: D.O.T.S, book, camera on its tripod.
+- Player 3, guard: crucifix, incense, igniter.
+- Player 4, extra: UV, second D.O.T.S, photo camera.
+- Everything is inside after one walk. The rest of the game is only about the ghost.
+
+**In the room**
+
+- Large map: players 1 and 4 split up to find the room, one with EMF, one with UV. Players 2 and 3 wait at the entrance with the heavy stuff.
+- Player 2 places the first D.O.T.S, player 4 the second one on the orange spot of the map. In a normal bedroom two tier 3 projectors cover almost the whole floor.
+- Player 3 puts down the crucifix, then only holds incense.
+- Players 2 and 4 go to the truck. Two people at 100% keep the average at 50% or more.
 
 **What the game does**
 
@@ -103,15 +154,41 @@ Ghost events and abilities take more on top, so treat these as the best case.
 
 **What to do**
 
-- Two teams of two. Never four people in one room.
-- Team one finds the room and does EMF, UV and thermometer. Team two brings book, D.O.T.S, camera and crucifix, then goes back to the truck.
-- On large maps split by floor or wing at the start. That is where four people really save time.
-- Keep two players in the truck once the room is found. If both are at 100%, the average cannot go below 50%. Ghosts that hunt earlier, like a Demon at 70%, still can.
-- Clear the room on purpose for a minute. Four people walking in and out hide a Shade and a Goryo.
-- One person talks to the Spirit Box, the rest stay quiet. A Yokai can hunt at 80% when people talk in its room.
-- Pick one player to call "out" when a hunt starts. Everyone goes to their own hiding spot, not the same one.
+- Never four people in one room. One Jinn hit would then cost everyone 25%.
+- One person talks to the Spirit Box. A Yokai can hunt at 80% when people talk in its room.
+- Everyone needs their own hiding spot before the average gets to 60%.
 - Avoid deaths more than anything. Three survivors lose 15% each, and from Nightmare up the hunt gets longer too.
-- Money is the reason to be four: one player can do only photos, videos and sounds.
+
+## Placement
+
+Open the Map tab and pick D.O.T.S, Camera, Book or Crucifix next to "Best spot for". Every room gets its own spot, and the percentage is how much of the floor the ghost can stand on that it covers.
+
+**D.O.T.S**
+
+- Tier 1: 7.5 m far, but only 60 degrees wide. Next to a wall, looking along the longest line of the room.
+- Tier 2: a ball of 2.4 m. Middle of the free floor. Good in bathrooms, weak in living rooms.
+- Tier 3: 7 m far, 108 degrees wide. On the middle of a long wall. The second one goes opposite.
+
+**Camera and tripod**
+
+- The camera sees 80 degrees. A corner of a room is 90, so a corner shows nearly everything. The middle of a wall shows less.
+- Do not put it next to a door. You walk into it, and the door blocks the view.
+- For recordings the target has to be within 5 m. Looking works further.
+- Point it at the area that D.O.T.S lights up, so one camera checks both.
+
+**Book**
+
+- The ghost reaches about 1.5 m. Put the book in the open middle of the floor, not in a corner or behind furniture.
+
+**Crucifix and Spirit Box**
+
+- Both reach 3, 4 and 5 m by tier, and so does incense. The crucifix also works through walls.
+- The best crucifix spot is also the best place to stand with the Spirit Box.
+
+**How sure is this**
+
+- Ranges and angles are read from the items in the game files. Walls and furniture come from the level.
+- It treats every free spot on the floor as equally likely. The game picks where the ghost really goes, so a high percentage is a better chance, not a promise.
 
 ## Ghosts that change with team size
 
@@ -130,6 +207,7 @@ Ghost events and abilities take more on top, so treat these as the best case.
 ## By difficulty
 
 - **Amateur to Professional**: any size works. Three evidence is enough to be sure.
+- **Nightmare and Insanity, first trip**: take the camera on its tripod, thermometer and D.O.T.S. Then Spirit Box, UV and EMF. With hidden evidence these six cut the list the most: about 4 ghosts left on Nightmare and 11 on Insanity. The book adds nothing on top.
 - **Nightmare**: one evidence is hidden and the truck monitors are off. Count sanity yourself and use hunts to tell the last ghosts apart.
 - **Insanity**: only one evidence, and you start at 75%. Speed, hunt sanity and abilities decide. Bring incense for everyone who goes in.
 - **Apocalypse**: there are no hiding places. You start at 75%, 50% and 0% on I, II and III. On II and III the breaker is broken, so lights will not save your sanity. Bring Firelights and salt.

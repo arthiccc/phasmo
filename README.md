@@ -18,13 +18,19 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **one page per ghost:** speed, hunt sanity, what gives it away, smudge + cooldown times, and what the other ghosts still in the race would show instead
 - **hunt sanity:** it hunted at 65%? everything that can't is gone
 - **maps:** the game's own maps, floor by floor, w/ every possible breaker + cursed item spot, hiding spots, closets, keys, sinks, light switches, room names. restricted contracts too
+- **where to put stuff:** the best D.O.T.S, tripod, book + crucifix spot for every room, w/ how much of the floor it covers. worked out from the real walls, furniture and item ranges
+- **ranges to scale:** put any item's range under ur mouse on the map
 - **timers:** setup, smudge, hunt, cursed hunt, cooldown, for ur difficulty and map. they beep, u can mute it
 - **footsteps:** tap along to get the m/s, or play steps at any speed to compare. calibrate it once first
 - **media money:** what each photo, video and sound pays by tier
 - **random:** picks a map or items for u
-- **team guide:** how to minmax solo, duo, trio or squad, w/ how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
+- **team guide:** what to grab each trip w/ 3 slots, solo to squad, so u walk less. plus how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
 
 ![narrowed down to a few ghosts w/ the timers running](docs/narrow.png)
+
+![best d.o.t.s spot in every room, the living room one covers 97% of the floor](docs/placement.png)
+
+(drawn from the level data on a test copy. w/ ur install it's on the game's own map picture)
 
 ![team guide for solo](docs/guide.png)
 

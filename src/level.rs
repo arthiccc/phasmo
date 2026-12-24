@@ -1,6 +1,7 @@
 //! Reads the game's own map screen: floor pictures, and where things can be on them.
 use crate::game::{fields, objects};
-use crate::unity::{Cursor, SerializedFile, BOX_COLLIDER, MONO_BEHAVIOUR, RECT_TRANSFORM};
+use crate::place::{self, Grid, Picks};
+use crate::unity::{Cursor, SerializedFile, BOX_COLLIDER, MESH_COLLIDER, MONO_BEHAVIOUR, RECT_TRANSFORM};
 use std::collections::HashMap;
 use std::error::Error;
 use std::io;
@@ -59,6 +60,24 @@ pub struct Floor {
     pub number: i32,
     pub sprite: Sprite,
     pub markers: Vec<Marker>,
+    pub rooms: Vec<Room>,
+    /// Turns metres on the world's x and z axes into a place on the picture: start, x, z.
+    pub metres: [[f32; 2]; 3],
+}
+
+impl Floor {
+    pub fn on_picture(&self, p: place::P) -> [f32; 2] {
+        std::array::from_fn(|i| self.metres[0][i] + p[0] * self.metres[1][i] + p[1] * self.metres[2][i])
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Room {
+    pub label: String,
+    pub centre: place::P,
+    pub picks: Picks,
+    /// Corners of the boxes that make up the room.
+    pub outline: Vec<[place::P; 4]>,
 }
 
 /// The full map, or one of the parts a restricted contract can open.
@@ -259,6 +278,162 @@ impl Heights {
     }
 }
 
+/// A box somewhere in the world.
+struct Solid {
+    centre: V3,
+    /// Rows that turn a world offset into box units, where the box runs from -1 to 1.
+    inverse: [V3; 3],
+    /// Length of half the box along its own axes.
+    half: V3,
+    low: V3,
+    high: V3,
+    /// Seen from above.
+    corners: [place::P; 4],
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn dot(a: V3, b: V3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+impl Solid {
+    fn new(s: &mut Scene, id: i64, centre: V3, size: V3) -> Res<Option<Self>> {
+        let c = s.to_world(id, centre)?;
+        let mut axes = [[0.0; 3]; 3];
+        for (i, axis) in axes.iter_mut().enumerate() {
+            let mut p = centre;
+            p[i] += size[i].abs().max(0.01) / 2.0;
+            let q = s.to_world(id, p)?;
+            *axis = std::array::from_fn(|k| q[k] - c[k]);
+        }
+        let volume = dot(axes[0], cross(axes[1], axes[2]));
+        if volume.abs() < 1e-12 {
+            return Ok(None);
+        }
+        let row = |a: V3, b: V3| cross(a, b).map(|v| v / volume);
+        let reach: V3 = std::array::from_fn(|k| axes.iter().map(|a| a[k].abs()).sum());
+        Ok(Some(Self {
+            centre: c,
+            inverse: [row(axes[1], axes[2]), row(axes[2], axes[0]), row(axes[0], axes[1])],
+            half: axes.map(|a| dot(a, a).sqrt()),
+            low: std::array::from_fn(|k| c[k] - reach[k]),
+            high: std::array::from_fn(|k| c[k] + reach[k]),
+            corners: [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, z)| [0, 2].map(|k| c[k] + axes[0][k] * x + axes[2][k] * z)),
+        }))
+    }
+    /// Whether a point is inside, or within `slack` metres of it.
+    fn holds(&self, p: V3, slack: f32) -> bool {
+        let d = std::array::from_fn(|i| p[i] - self.centre[i]);
+        (0..3).all(|i| dot(self.inverse[i], d).abs() <= 1.0 + slack / self.half[i])
+    }
+    fn touches(&self, low: V3, high: V3) -> bool {
+        (0..3).all(|i| self.low[i] < high[i] && self.high[i] > low[i])
+    }
+}
+
+/// Size of a mesh: centre and full size of the box around it.
+fn mesh_box(raw: &[u8]) -> io::Result<(V3, V3)> {
+    let mut c = Cursor::new(raw);
+    c.string()?;
+    let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for _ in 0..c.count()? {
+        c.take(24)?;
+        let (mid, half) = (vec3(&mut c)?, vec3(&mut c)?);
+        for i in 0..3 {
+            low[i] = low[i].min(mid[i] - half[i]);
+            high[i] = high[i].max(mid[i] + half[i]);
+        }
+    }
+    Ok((std::array::from_fn(|i| (low[i] + high[i]) / 2.0), std::array::from_fn(|i| high[i] - low[i])))
+}
+
+/// Walls and furniture on the layers the game counts when it works out where ghosts can walk.
+fn solids(s: &mut Scene, data: &Path) -> Res<Vec<Solid>> {
+    const LAYERS: [i32; 5] = [0, 11, 13, 25, 26];
+    const WALLS: i32 = 13;
+    let ids: Vec<(i64, bool)> = s.file.objects.iter()
+        .filter(|o| o.class_id == BOX_COLLIDER || o.class_id == MESH_COLLIDER).map(|o| (o.path_id, o.class_id == MESH_COLLIDER)).collect();
+    let mut files: HashMap<i32, Option<SerializedFile>> = HashMap::new();
+    let mut meshes: HashMap<(i32, i64), Option<(V3, V3)>> = HashMap::new();
+    let mut out = Vec::new();
+    for (id, mesh) in ids {
+        let raw = s.file.raw(id)?;
+        // Byte 36 marks triggers, which nothing bumps into.
+        if raw.len() < 60 || raw[36] != 0 {
+            continue;
+        }
+        let object = s.file.raw(Cursor::new(&raw).ptr()?.1)?;
+        let mut c = Cursor::new(&object);
+        let transform = ptrs(&mut c)?.first().map_or(0, |p| p.1);
+        let layer = c.i32()?;
+        c.string()?;
+        c.i16()?; // tag
+        if !LAYERS.contains(&layer) || c.u8()? == 0 {
+            continue;
+        }
+        let mut c = Cursor::new(&raw[raw.len() - if mesh { 12 } else { 24 }..]);
+        let (centre, size) = if mesh {
+            let key = c.ptr()?;
+            let found = meshes.entry(key).or_insert_with(|| {
+                if key.0 == 0 {
+                    return mesh_box(&s.file.raw(key.1).ok()?).ok();
+                }
+                let file = files.entry(key.0).or_insert_with(|| SerializedFile::open(&data.join(s.file.externals.get(key.0 as usize - 1)?)).ok());
+                mesh_box(&file.as_mut()?.raw(key.1).ok()?).ok()
+            });
+            let Some(b) = *found else { continue };
+            b
+        } else {
+            let size = vec3(&mut c)?;
+            (vec3(&mut c)?, size)
+        };
+        let Some(b) = Solid::new(s, transform, centre, size)? else { continue };
+        // Corner pieces are L shaped, so the box around them would fill the room. The room's own edge covers them.
+        if layer == WALLS && (b.high[0] - b.low[0]).min(b.high[2] - b.low[2]) > 0.6 {
+            continue;
+        }
+        out.push(b);
+    }
+    Ok(out)
+}
+
+/// The walkable floor of a room, and the directions its walls face.
+fn grid(boxes: &[Solid], solids: &[Solid]) -> (Grid, Vec<place::P>) {
+    let edge = |i: usize, high: bool| boxes.iter().map(|b| if high { b.high[i] } else { b.low[i] }).fold(if high { f32::MIN } else { f32::MAX }, if high { f32::max } else { f32::min });
+    let (low, high): (V3, V3) = (std::array::from_fn(|i| edge(i, false)), std::array::from_fn(|i| edge(i, true)));
+    let step = ((high[0] - low[0]) * (high[2] - low[2]) / 1600.0).sqrt().max(0.25);
+    let (width, height) = (((high[0] - low[0]) / step).ceil().max(1.0) as usize, ((high[2] - low[2]) / step).ceil().max(1.0) as usize);
+    // Between what a ghost steps over and its height.
+    let (feet, head) = (low[1] + 0.4, low[1] + 1.5);
+    let near: Vec<&Solid> = solids.iter().filter(|b| b.touches([low[0], feet, low[2]], [high[0], head, high[2]])).collect();
+    let mut g = Grid { origin: [low[0], low[2]], step, width, height, inside: Vec::new(), walk: Vec::new(), tall: Vec::new() };
+    for i in 0..width * height {
+        let (x, z) = (low[0] + ((i % width) as f32 + 0.5) * step, low[2] + ((i / width) as f32 + 0.5) * step);
+        let inside = boxes.iter().any(|b| b.holds([x, b.centre[1], z], 0.0));
+        let (mut free, mut tall) = (true, false);
+        for b in near.iter().filter(|_| inside) {
+            let y = b.centre[1].clamp(feet, head);
+            if b.holds([x, y, z], 0.15) {
+                free = false;
+                tall |= b.low[1] < low[1] + 1.1 && b.high[1] > low[1] + 1.1 && b.holds([x, y, z], 0.0);
+            }
+        }
+        g.inside.push(inside);
+        g.walk.push(inside && free);
+        g.tall.push(tall);
+    }
+    // The room's own two flat axes, both ways.
+    let main = boxes.iter().max_by(|a, b| (a.half[0] * a.half[2]).total_cmp(&(b.half[0] * b.half[2])));
+    let mut sides = Vec::new();
+    for row in main.iter().flat_map(|b| [b.inverse[0], b.inverse[2]]) {
+        let l = row[0].hypot(row[2]).max(1e-6);
+        sides.extend([[row[0] / l, row[2] / l], [-row[0] / l, -row[2] / l]]);
+    }
+    (g, sides)
+}
+
 #[derive(Clone)]
 struct Spot {
     kind: Kind,
@@ -304,6 +479,7 @@ fn room_name(object: &str) -> Option<String> {
 pub fn load(data: &Path, number: usize, scripts: &HashMap<i64, String>) -> Res<Vec<View>> {
     let own = format!("level{number}");
     let mut s = Scene { file: SerializedFile::open(&data.join(&own))?, scripts, cache: HashMap::new() };
+    s.file.load()?;
 
     let raw = s.one("MapController")?;
     let mut c = Cursor::new(&raw);
@@ -342,13 +518,34 @@ pub fn load(data: &Path, number: usize, scripts: &HashMap<i64, String>) -> Res<V
             shared.push(Spot { kind, at: s.position(parts[0])?, label: String::new() });
         }
     }
+    let mut doors = Vec::new();
+    for class in ["HingeDoor", "ClothDoor", "SlidingDoor"] {
+        for raw in s.all(class)? {
+            let id = s.owner(&raw)?.0[0];
+            doors.push(s.position(id)?);
+        }
+    }
+    let solids = solids(&mut s, data)?;
+    // Height, position on the floor and the finished room.
+    let mut rooms = Vec::new();
     for raw in s.all("LevelRoom")? {
         let (parts, object) = s.owner(&raw)?;
         let Some(label) = room_name(&object) else { continue };
         // The largest box is the room itself, others are corners.
         let area = |b: &(i64, V3, V3)| b.2[0] * b.2[2];
         if let Some((id, centre, _)) = s.boxes(&parts)?.into_iter().max_by(|a, b| area(a).total_cmp(&area(b))) {
-            shared.push(Spot { kind: Kind::Room, at: s.to_world(id, centre)?, label });
+            let at = s.to_world(id, centre)?;
+            let mut boxes = Vec::new();
+            for (id, centre, size) in s.boxes(&parts)? {
+                boxes.extend(Solid::new(&mut s, id, centre, size)?);
+            }
+            if !boxes.is_empty() {
+                let (g, sides) = grid(&boxes, &solids);
+                let level = |d: &&V3| (d[1] - boxes[0].centre[1]).abs() < boxes[0].half[1] + 1.0;
+                let doors: Vec<place::P> = doors.iter().filter(level).map(|d| [d[0], d[2]]).collect();
+                rooms.push((at, Room { label: label.clone(), centre: [at[0], at[2]], picks: place::solve(&g, &sides, &doors), outline: boxes.iter().map(|b| b.corners).collect() }));
+            }
+            shared.push(Spot { kind: Kind::Room, at, label });
         }
     }
     let heights = Heights::read(&mut s)?;
@@ -376,7 +573,7 @@ pub fn load(data: &Path, number: usize, scripts: &HashMap<i64, String>) -> Res<V
     let mut views = Vec::new();
     for (name, open, plan, fuse, cursed) in plans {
         let restricted = open.is_some();
-        let mut floors: Vec<Floor> = plan.iter().map(|(sprite, number, _)| Floor { number: *number, sprite: sprite.clone(), markers: Vec::new() }).collect();
+        let mut floors: Vec<Floor> = plan.iter().map(|(sprite, number, _)| Floor { number: *number, sprite: sprite.clone(), markers: Vec::new(), rooms: Vec::new(), metres: [[0.0; 2]; 3] }).collect();
         let mut spots = Vec::new();
         for id in fuse {
             spots.push(Spot { kind: Kind::FuseBox, at: s.position(id)?, label: String::new() });
@@ -409,6 +606,29 @@ pub fn load(data: &Path, number: usize, scripts: &HashMap<i64, String>) -> Res<V
             if at.iter().all(|x| (0.0..=1.0).contains(x)) {
                 floors[i].markers.push(Marker { kind: spot.kind, at, label: spot.label.clone() });
             }
+        }
+        for (at, room) in &rooms {
+            let mut inside = open.is_none();
+            for (id, centre, size) in open.iter().flatten() {
+                let q = s.to_local(*id, *at)?;
+                inside |= (0..3).all(|i| (q[i] - centre[i]).abs() <= size[i] / 2.0 + 0.1);
+            }
+            let number = heights.floor(&mut s, *at)?;
+            let i = if floors.len() == 1 && !restricted { Some(0) } else { floors.iter().position(|f| f.number == number) };
+            if let (true, Some(i)) = (inside, i) {
+                floors[i].rooms.push(room.clone());
+            }
+        }
+        for (i, floor) in floors.iter_mut().enumerate() {
+            let id = plan[i].2;
+            let t = s.transform(id)?;
+            let mut to = |p: V3| -> Res<[f32; 2]> {
+                let p = s.to_local(id, p)?;
+                Ok([p[0] / t.size[0] + t.pivot[0], 1.0 - (p[1] / t.size[1] + t.pivot[1])])
+            };
+            let zero = to([0.0; 3])?;
+            let (x, z) = (to([10.0, 0.0, 0.0])?, to([0.0, 0.0, 10.0])?);
+            floor.metres = [zero, std::array::from_fn(|k| (x[k] - zero[k]) / 10.0), std::array::from_fn(|k| (z[k] - zero[k]) / 10.0)];
         }
         floors.sort_by_key(|f| f.number);
         views.push(View { name, restricted, floors });

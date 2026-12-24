@@ -1,7 +1,8 @@
 //! The map, media and random pick pages.
 use crate::game::{Difficulty, Game, Map};
 use crate::rules;
-use crate::level::{self, Kind, Picture, Sprite, View};
+use crate::level::{self, Kind, Picture, Room, Sprite, View};
+use crate::place::{self, Pick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
@@ -56,7 +57,70 @@ fn letter(kind: Kind) -> &'static str {
     ["B", "O", "M", "T", "S", "H", "V", "P", "h", "c", "E", "K", "w", "L", ""][kind as usize]
 }
 
+/// What the map shows on top of the picture.
+#[derive(Clone, Copy, PartialEq)]
+enum Help {
+    Off,
+    Dots,
+    Camera,
+    Book,
+    Crucifix,
+    /// Index into `REACH`, drawn at the mouse.
+    Reach(usize),
+}
+
+const SPOTS: [(Help, &str); 5] = [
+    (Help::Off, "off"), (Help::Dots, "D.O.T.S"), (Help::Camera, "Camera"), (Help::Book, "Book"), (Help::Crucifix, "Crucifix, Spirit Box"),
+];
+
+/// Range in metres and half angle for tiers 1 to 3, read from the items in the level files.
+const REACH: [(&str, [(f32, f32); 3]); 10] = [
+    ("D.O.T.S", place::DOTS),
+    ("Video camera (recording)", [place::CAMERA; 3]),
+    ("Photo camera", [(7.5, 25.0); 3]),
+    ("EMF Reader", [(1.7, 180.0), (2.0, 180.0), (3.5, 180.0)]),
+    ("Spirit Box", [(3.0, 180.0), (4.0, 180.0), (5.0, 180.0)]),
+    ("Crucifix", [(3.0, 180.0), (4.0, 180.0), (5.0, 180.0)]),
+    ("Incense", [(3.0, 180.0), (4.0, 180.0), (5.0, 180.0)]),
+    ("Parabolic microphone", [(20.0, 55.0), (30.0, 55.0), (30.0, 55.0)]),
+    ("Sound recorder", [(5.0, 180.0), (6.5, 180.0), (7.5, 180.0)]),
+    ("Ghost hears you in a hunt", [(7.5, 180.0); 3]),
+];
+
+fn picks(room: &Room, help: Help, tier: usize) -> &[Pick] {
+    match help {
+        Help::Dots => &room.picks.dots[tier],
+        Help::Camera => &room.picks.camera,
+        Help::Book => &room.picks.book,
+        Help::Crucifix => &room.picks.crucifix[tier],
+        _ => &[],
+    }
+}
+
+/// One line on how to place it, for the room under the mouse.
+fn advice(room: &Room, help: Help, tier: usize) -> String {
+    let p = picks(room, help, tier);
+    let Some(first) = p.first() else { return format!("{}: no good spot found", room.label) };
+    let share = format!("{:.0}%", first.share * 100.0);
+    let how = match (help, tier) {
+        (Help::Dots, 0) => format!("D.O.T.S 1 next to the wall, facing the arrow. It reaches {share} of the floor the ghost can stand on."),
+        (Help::Dots, 1) => format!("D.O.T.S 2 on the floor. It reaches {share}."),
+        (Help::Dots, _) => match p.get(1) {
+            Some(two) => format!("D.O.T.S 3 on the wall reaches {share}. With a second one: {:.0}%.", two.share * 100.0),
+            None => format!("D.O.T.S 3 on the wall reaches {share}. A second one adds next to nothing."),
+        },
+        (Help::Camera, _) => format!("tripod here, facing the arrow. It sees {share} of the floor."),
+        (Help::Book, _) => format!("the ghost can reach the book from {share} of the floor, the most of any spot."),
+        _ => format!("tier {} covers {share}. Stand here with the Spirit Box too, it has the same range.", tier + 1),
+    };
+    format!("{}: {how}", room.label)
+}
+
 pub struct MapTab {
+    help: Help,
+    tier: usize,
+    /// Direction of the shape at the mouse.
+    turn: f32,
     level: Option<(usize, Slot<Vec<View>>)>,
     pictures: HashMap<Sprite, Slot<Picture>>,
     textures: HashMap<Sprite, egui::TextureHandle>,
@@ -71,7 +135,7 @@ pub struct MapTab {
 impl Default for MapTab {
     fn default() -> Self {
         let shown = Kind::ALL.map(|k| !matches!(k, Kind::Water | Kind::Switch));
-        Self { level: None, pictures: HashMap::new(), textures: HashMap::new(), view: 0, floor: 0, floors: 1, shown, zoom: 1.0, shift: Vec2::ZERO }
+        Self { help: Help::Off, tier: 2, turn: 0.0, level: None, pictures: HashMap::new(), textures: HashMap::new(), view: 0, floor: 0, floors: 1, shown, zoom: 1.0, shift: Vec2::ZERO }
     }
 }
 
@@ -162,6 +226,33 @@ impl MapTab {
             }
         });
 
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Best spot for");
+            for (h, name) in SPOTS {
+                ui.selectable_value(&mut self.help, h, name);
+            }
+            ui.separator();
+            ui.strong("Range at the mouse");
+            let now = if let Help::Reach(i) = self.help { REACH[i].0 } else { "off" };
+            egui::ComboBox::from_id_salt("reach").selected_text(now).show_ui(ui, |ui| {
+                for (i, r) in REACH.iter().enumerate() {
+                    ui.selectable_value(&mut self.help, Help::Reach(i), r.0);
+                }
+            });
+            if self.help != Help::Off {
+                ui.separator();
+                ui.label("Tier");
+                for i in 0..3 {
+                    ui.selectable_value(&mut self.tier, i, (i + 1).to_string());
+                }
+            }
+        });
+        // Filled in below, once the mouse position on the map is known.
+        let note_at = ui.cursor().min;
+        if self.help != Help::Off {
+            ui.label("");
+        }
+
         let (data, key) = (g.data.clone(), floor.sprite.clone());
         let slot = self.pictures.entry(key.clone()).or_insert_with(|| {
             let sprite = key.clone();
@@ -171,7 +262,7 @@ impl MapTab {
         if !self.textures.contains_key(&key) {
             match slot.poll() {
                 None => note = Some("loading the picture...".to_owned()),
-                Some(Err(e)) => note = Some(format!("The picture could not be read ({e}). Positions are still right.")),
+                Some(Err(e)) => note = Some(format!("The picture could not be read ({e}). Showing the rooms from the level instead.")),
                 Some(Ok(p)) => {
                     let image = egui::ColorImage::from_rgba_unmultiplied(p.size, &p.rgba);
                     self.textures.insert(key.clone(), ui.ctx().load_texture("map", image, egui::TextureOptions::LINEAR));
@@ -189,7 +280,16 @@ impl MapTab {
         let fit = (area.width() / shape.x).min(area.height() / shape.y);
         self.shift += touch.drag_delta();
         if let Some(mouse) = touch.hover_pos() {
-            let by = ui.input(|i| (i.smooth_scroll_delta().y / 300.0).exp() * i.zoom_delta());
+            let reach = matches!(self.help, Help::Reach(_));
+            let by = ui.input(|i| {
+                let d = i.smooth_scroll_delta();
+                if reach && i.modifiers.shift {
+                    self.turn += (d.x + d.y) / 150.0;
+                    1.0
+                } else {
+                    (d.y / 300.0).exp() * i.zoom_delta()
+                }
+            });
             let zoom = (self.zoom * by).clamp(1.0, 8.0);
             // Keep the point under the mouse where it is.
             let from = mouse - area.center() - self.shift;
@@ -211,6 +311,82 @@ impl MapTab {
             }
             paint.text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), c);
         };
+        // Equipment under the markers.
+        let metre = Vec2::new(floor.metres[1][0] * on.width(), floor.metres[1][1] * on.height()).length();
+        let fill = |shape: &[Pos2], c: Color32| {
+            // Fans from the first point, since views are not always convex.
+            let mut mesh = egui::Mesh::default();
+            for p in shape {
+                mesh.colored_vertex(*p, c.gamma_multiply(0.28));
+            }
+            for i in 1..shape.len().saturating_sub(1) as u32 {
+                mesh.add_triangle(0, i, i + 1);
+            }
+            paint.add(mesh);
+            paint.add(egui::Shape::closed_line(shape.to_vec(), Stroke::new(1.0, c.gamma_multiply(0.8))));
+        };
+        // Without the picture, the rooms themselves show where everything is.
+        if texture.is_none() {
+            for b in floor.rooms.iter().flat_map(|r| &r.outline) {
+                let shape = b.map(|p| place(floor.on_picture(p))).to_vec();
+                paint.add(egui::Shape::convex_polygon(shape, Color32::from_gray(40), Stroke::new(1.0, Color32::from_gray(90))));
+            }
+        }
+        let blue = Color32::from_rgb(90, 200, 250);
+        let mut line = String::new();
+        if let Help::Reach(i) = self.help {
+            let (range, half) = REACH[i].1[self.tier];
+            line = format!("{} tier {}: {range} m{}", REACH[i].0, self.tier + 1, if half < 180.0 { format!(", {:.0} degrees wide. Shift + scroll turns it.", half * 2.0) } else { " all around".into() });
+            if let Some(mouse) = touch.hover_pos() {
+                let mut shape = vec![mouse];
+                for k in 0..=48 {
+                    let a = self.turn + (k as f32 / 24.0 - 1.0) * half.to_radians();
+                    shape.push(mouse + Vec2::new(a.cos(), a.sin()) * range * metre);
+                }
+                if half >= 180.0 {
+                    shape.remove(0);
+                }
+                fill(&shape, blue);
+            }
+        } else if self.help != Help::Off {
+            let spot = |p: place::P| place(floor.on_picture(p));
+            // The room whose name is closest to the mouse.
+            let chosen = touch.hover_pos().and_then(|m| floor.rooms.iter().min_by(|a, b| spot(a.centre).distance(m).total_cmp(&spot(b.centre).distance(m))));
+            line = match chosen {
+                Some(room) => advice(room, self.help, self.tier),
+                None => "Point at a room to see what the spot covers.".into(),
+            };
+            for room in &floor.rooms {
+                let here = chosen.is_some_and(|c| std::ptr::eq(c, room));
+                for (n, p) in picks(room, self.help, self.tier).iter().enumerate() {
+                    let c = if n == 0 { blue } else { Color32::from_rgb(250, 170, 90) };
+                    let at = spot(p.at);
+                    if here {
+                        let shape: Vec<Pos2> = p.shape.iter().map(|q| spot(*q)).collect();
+                        if p.dir.is_none() {
+                            // Around a point in the middle, the fan has to start there.
+                            let mut all = vec![at];
+                            all.extend(&shape);
+                            all.extend(shape.first());
+                            fill(&all, c);
+                        } else {
+                            fill(&shape, c);
+                        }
+                    }
+                    if let Some(d) = p.dir {
+                        let tip = spot([p.at[0] + d[0], p.at[1] + d[1]]);
+                        paint.arrow(at, (tip - at).normalized() * 16.0, Stroke::new(2.0, c));
+                    }
+                    paint.rect(Rect::from_center_size(at, Vec2::splat(9.0)), 2.0, c, Stroke::new(1.0, Color32::BLACK), egui::StrokeKind::Outside);
+                    if here {
+                        outlined(at + Vec2::new(0.0, -14.0), &format!("{:.0}%", p.share * 100.0), 13.0, c);
+                    }
+                }
+            }
+        }
+        if !line.is_empty() {
+            ui.painter().text(note_at, Align2::LEFT_TOP, line, FontId::proportional(14.0), blue);
+        }
         let mut near: Option<(f32, Pos2, &str)> = None;
         for m in floor.markers.iter().filter(|m| self.shown[m.kind as usize]) {
             let at = place(m.at);
@@ -433,7 +609,7 @@ impl GuideTab {
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             markdown(ui, section(TEAMS[self.team]), "team");
-            for title in ["Ghosts that change with team size", "By difficulty", "Everyone"] {
+            for title in ["Placement", "Ghosts that change with team size", "By difficulty", "Everyone"] {
                 ui.add_space(10.0);
                 egui::CollapsingHeader::new(RichText::new(title).strong().size(16.0)).default_open(true)
                     .show(ui, |ui| markdown(ui, section(title), title));
@@ -450,7 +626,7 @@ mod tests {
 
     #[test]
     fn guide_sections_exist() {
-        for title in TEAMS.into_iter().chain(["Ghosts that change with team size", "By difficulty", "Everyone"]) {
+        for title in TEAMS.into_iter().chain(["Placement", "Ghosts that change with team size", "By difficulty", "Everyone"]) {
             assert!(section(title).len() > 100, "{title}");
         }
     }
