@@ -4,7 +4,7 @@ use crate::plain;
 use crate::rules::{self, Mark};
 use crate::sound::Sound;
 use crate::voice::Voices;
-use crate::gear::{BoardTab, StoreTab};
+use crate::gear::{self, BoardTab, StoreTab};
 use crate::photo::{self, Album, Key as Shot};
 use crate::collect::CollectTab;
 use crate::speech::SpeechTab;
@@ -248,14 +248,21 @@ fn start_load(dir: &str, ctx: &egui::Context) -> State {
 }
 
 /// The built-in font has no phonetic letters, so the system's own font fills in.
-fn fallback_font(ctx: &egui::Context) {
-    let found = ["C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].iter().find_map(|p| std::fs::read(p).ok());
-    let Some(raw) = found else { return };
+fn set_fonts(ctx: &egui::Context, hand: Option<Vec<u8>>) {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("system".into(), std::sync::Arc::new(egui::FontData::from_owned(raw)));
-    for family in fonts.families.values_mut() {
-        family.push("system".into());
+    let system = ["C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].iter().find_map(|p| std::fs::read(p).ok());
+    if let Some(raw) = system {
+        fonts.font_data.insert("system".into(), std::sync::Arc::new(egui::FontData::from_owned(raw)));
+        for family in fonts.families.values_mut() {
+            family.push("system".into());
+        }
     }
+    let mut written = fonts.families[&egui::FontFamily::Proportional].clone();
+    if let Some(raw) = hand {
+        fonts.font_data.insert(gear::HAND.into(), std::sync::Arc::new(egui::FontData::from_owned(raw)));
+        written.insert(0, gear::HAND.into());
+    }
+    fonts.families.insert(egui::FontFamily::Name(gear::HAND.into()), written);
     ctx.set_fonts(fonts);
 }
 
@@ -302,7 +309,7 @@ fn keycap(p: &egui::Painter, left: egui::Pos2, text: &str) -> f32 {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Self {
-        fallback_font(&cc.egui_ctx);
+        set_fonts(&cc.egui_ctx, None);
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         cc.egui_ctx.all_styles_mut(style);
         let get = |k| cc.storage.and_then(|s| s.get_string(k));
@@ -409,7 +416,7 @@ impl App {
         }
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, ctx: &egui::Context) {
         let pressed: Vec<_> = HOTKEYS.with(|h| h.borrow().as_ref().map(|r| r.try_iter().collect()).unwrap_or_default());
         for e in pressed {
             if e.state == HotKeyState::Pressed {
@@ -422,6 +429,9 @@ impl App {
         }
         if let State::Loading(rx) = &self.state {
             if let Ok(done) = rx.try_recv() {
+                if let Some(hand) = done.as_ref().ok().and_then(|g| g.hand.clone()) {
+                    set_fonts(ctx, Some(hand));
+                }
                 self.state = match done {
                     Ok(g) => {
                         self.difficulty = self.difficulty.min(g.difficulties.len() - 1);
@@ -1286,7 +1296,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.poll();
+        self.poll(ui.ctx());
         if self.smudge.or(self.hunt).or(self.cooldown).or(self.start).is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
@@ -1328,7 +1338,7 @@ impl eframe::App for App {
                 egui::ScrollArea::vertical().show(ui, |ui| self.side(ui, &g));
             });
             egui::CentralPanel::default().show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (tab, name) in TABS {
                         ui.selectable_value(&mut self.tab, tab, RichText::new(name).size(15.5)).on_hover_text("Tab / Shift+Tab");
                     }
@@ -1337,7 +1347,7 @@ impl eframe::App for App {
                 match self.tab {
                     Tab::Ghosts => self.ghosts(ui, &g),
                     Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map]),
-                    Tab::Board => self.board.show(ui, &g.board, &g.maps[self.map], &mut self.level),
+                    Tab::Board => self.board.show(ui, &g.board, &g.maps[self.map], &mut self.level, &mut self.ghost_name, &mut self.alone),
                     Tab::Store => self.store.show(ui, &g, &mut self.level, &mut self.album),
                     Tab::Media => self.media.show(ui, &g),
                     Tab::Guide => self.guide.show(ui, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon),

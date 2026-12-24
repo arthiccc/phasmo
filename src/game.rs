@@ -100,6 +100,8 @@ pub struct Game {
     pub items: Vec<Item>,
     pub board: gear::Board,
     pub store: Result<Vec<gear::Item>, String>,
+    /// The game's handwriting font.
+    pub hand: Option<Vec<u8>>,
     pub data: PathBuf,
     pub scripts: Arc<HashMap<i64, String>>,
 }
@@ -345,6 +347,8 @@ pub fn load(dir: &Path) -> Res<Game> {
     });
     let store = gear::store(&data, &names, &text).map_err(|e| e.to_string());
 
+    let hand = gear::handwriting(&data).ok();
+
     // The main menu's own file holds the standard presets.
     let mut menu = SerializedFile::open(&data.join("sharedassets2.assets"))?;
     let mut difficulties = Vec::new();
@@ -357,7 +361,7 @@ pub fn load(dir: &Path) -> Res<Game> {
     if ghosts.is_empty() || maps.is_empty() || difficulties.is_empty() {
         return Err("the game files were readable but ghost, map or difficulty data is missing".into());
     }
-    Ok(Game { version: version(&data)?, ghosts, difficulties, maps, media: found, equipment, phrases, items, board, store, data, scripts: Arc::new(names) })
+    Ok(Game { version: version(&data)?, ghosts, difficulties, maps, media: found, equipment, phrases, items, board, store, hand, data, scripts: Arc::new(names) })
 }
 
 

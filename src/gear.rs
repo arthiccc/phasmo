@@ -41,6 +41,27 @@ fn objective(raw: &[u8], text: &HashMap<String, String>) -> Res<Objective> {
     Ok(Objective { kind, text: text.get(&key).cloned().unwrap_or(name), level, reward })
 }
 
+/// The handwriting font of the game's board.
+pub fn handwriting(data: &Path) -> Res<Vec<u8>> {
+    const FONT: i32 = 128;
+    let mut f = SerializedFile::open(&data.join("sharedassets0.assets"))?;
+    let ids: Vec<i64> = f.objects.iter().filter(|o| o.class_id == FONT).map(|o| o.path_id).collect();
+    for id in ids {
+        let raw = f.raw(id)?;
+        if !crate::unity::Cursor::new(&raw).string()?.starts_with("Caveat") {
+            continue;
+        }
+        // The font file sits inside with its length in front.
+        for at in (4..raw.len().saturating_sub(4)).step_by(4) {
+            let size = u32::from_le_bytes(raw[at - 4..at].try_into()?) as usize;
+            if (raw[at..].starts_with(&[0, 1, 0, 0]) || raw[at..].starts_with(b"OTTO")) && size > 10_000 && at + size <= raw.len() {
+                return Ok(raw[at..at + size].to_vec());
+            }
+        }
+    }
+    Err("the game has no handwriting font".into())
+}
+
 /// Reads the board of the first map that has one. They all use the same list.
 pub fn board(data: &Path, names: &HashMap<i64, String>, maps: &[Map], text: &HashMap<String, String>) -> Res<Board> {
     for level in maps.iter().filter_map(|m| m.level) {
@@ -116,6 +137,8 @@ fn together(picked: &[i32]) -> Vec<&'static str> {
 pub struct BoardTab {
     /// Kind, and whether it is done.
     pub picked: Vec<(i32, bool)>,
+    /// The list stays open although three are picked.
+    change: bool,
 }
 
 impl BoardTab {
@@ -132,62 +155,177 @@ impl BoardTab {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, board: &Board, map: &Map, level: &mut i32) {
+    /// The board from the van: name and answer on top, the three objectives pinned below it.
+    pub fn show(&mut self, ui: &mut Ui, board: &Board, map: &Map, level: &mut i32, name: &mut String, alone: &mut bool) {
         if board.side.is_empty() {
             ui.label("The objectives could not be read from this game version.");
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.heading(format!("{} of {DRAWN} picked", self.picked.len()));
-            ui.label("Click what the board in the van says.");
-            if !self.picked.is_empty() && ui.button("Clear").clicked() {
-                self.clear();
+        egui::ScrollArea::vertical().id_salt("board").auto_shrink(false).show(ui, |ui| {
+            ui.set_max_width(ui.available_width().min(1240.0) - 8.0);
+            self.cork(ui, board, name, alone);
+            ui.add_space(10.0);
+            let full = self.picked.len() == DRAWN;
+            if !full || self.change {
+                self.choose(ui, board, level);
+            } else if ui.button("Change the objectives").clicked() {
+                self.change = true;
             }
-        });
-        my_level(ui, level);
-        ui.add_space(4.0);
-        let height = ui.available_height();
-        let half = if ui.available_width() > 760.0 { ui.available_width() * 0.5 } else { ui.available_width() };
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(Vec2::new(half, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(half - 8.0);
-                egui::ScrollArea::vertical().id_salt("board").auto_shrink(false).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    for o in &board.side {
-                        self.row(ui, o, *level);
-                    }
-                    ui.add_space(8.0);
-                    if half + 40.0 > ui.ctx().content_rect().width() - 320.0 {
-                        self.plan(ui, board, map);
-                    }
-                });
-            });
-            if ui.available_width() > 200.0 {
-                ui.separator();
-                ui.vertical(|ui| {
-                    egui::ScrollArea::vertical().id_salt("plan").auto_shrink(false).show(ui, |ui| self.plan(ui, board, map));
-                });
-            }
+            ui.add_space(10.0);
+            self.notes(ui, board, map);
         });
     }
 
-    fn row(&mut self, ui: &mut Ui, o: &Objective, level: i32) {
+    fn cork(&mut self, ui: &mut Ui, board: &Board, name: &mut String, alone: &mut bool) {
+        let behind = ui.painter().add(egui::Shape::Noop);
+        let area = egui::Frame::new().inner_margin(20.0).show(ui, |ui| {
+            let wide = ui.available_width();
+            let gap = 16.0;
+            // Name and answer, as on the board.
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let left = (wide - gap) * 0.6;
+                strip(ui, left, 44.0, 0, |ui| {
+                    ui.label(hand("Ghost:", 24.0));
+                    ui.add(egui::TextEdit::singleline(name).font(font(24.0)).text_color(INK).frame(egui::Frame::NONE)
+                        .hint_text(hand("type its name", 24.0).color(Color32::from_gray(140))).desired_width(f32::INFINITY));
+                });
+                strip(ui, wide - gap - left, 44.0, 1, |ui| {
+                    if wide > 640.0 {
+                        ui.label(hand("Responds to:", 24.0));
+                    }
+                    let who = if *alone { "People who are alone" } else { "Everyone" };
+                    if ui.add(egui::Label::new(hand(who, 24.0).underline()).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to switch").clicked() {
+                        *alone = !*alone;
+                    }
+                });
+            });
+            ui.add_space(20.0);
+            // The three objectives next to each other, or below each other when there is no room.
+            let columns = if wide > 620.0 { DRAWN } else { 1 };
+            let each = (wide - gap * (columns - 1) as f32) / columns as f32;
+            let mut order: Vec<usize> = (0..self.picked.len()).collect();
+            order.sort_by_key(|i| how(self.picked[*i].0).2);
+            let slots: Vec<Option<usize>> = (0..DRAWN).map(|i| order.get(i).copied()).collect();
+            let mut remove = None;
+            for line in slots.chunks(columns).enumerate() {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for (k, slot) in line.1.iter().enumerate() {
+                        ui.vertical(|ui| {
+                            ui.set_width(each);
+                            let n = line.0 * columns + k;
+                            let Some(i) = *slot else {
+                                empty(ui, each);
+                                return;
+                            };
+                            if self.pinned(ui, board, i, each, n) {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                });
+                ui.add_space(8.0);
+            }
+            if let Some(i) = remove {
+                self.picked.remove(i);
+            }
+        }).response.rect;
+        ui.painter().set(behind, board_back(area));
+    }
+
+    /// One objective with the note that says how to do it. Returns whether it was taken off.
+    fn pinned(&mut self, ui: &mut Ui, board: &Board, i: usize, each: f32, n: usize) -> bool {
+        let (kind, done) = self.picked[i];
+        let Some(o) = board.side.iter().find(|o| o.kind == kind) else { return false };
+        let mut off = false;
+        let area = strip(ui, each, 94.0, n + 2, |ui| {
+            let room = ui.available_width() - 44.0;
+            ui.allocate_ui_with_layout(Vec2::new(room, 78.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(if done { hand(&o.text, 21.0).color(Color32::from_gray(130)) } else { hand(&o.text, 21.0) }).wrap().selectable(false));
+            });
+            let (box_, touch) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+            if done {
+                // The same red mark for a finished one as in the game.
+                let pen = egui::Stroke::new(4.0, MARK);
+                ui.painter().line_segment([box_.min + Vec2::new(4.0, 19.0), box_.min + Vec2::new(13.0, 30.0)], pen);
+                ui.painter().line_segment([box_.min + Vec2::new(13.0, 30.0), box_.min + Vec2::new(33.0, 3.0)], pen);
+            } else {
+                ui.painter().rect_stroke(box_.shrink(6.0), 3.0, egui::Stroke::new(if touch.hovered() { 2.5 } else { 1.5 }, Color32::from_gray(if touch.hovered() { 60 } else { 140 })), egui::StrokeKind::Inside);
+            }
+            if touch.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if done { "Not done yet" } else { "Done" }).clicked() {
+                self.picked[i].1 = !done;
+            }
+        });
+        // Take it off the board again.
+        let corner = Rect::from_center_size(area.right_top() + Vec2::new(-10.0, 10.0), Vec2::splat(16.0));
+        let touch = ui.interact(corner, ui.scope_id().with(("off", kind)), Sense::click()).on_hover_text("Take it off");
+        let c = if touch.hovered() { MARK } else { Color32::from_gray(150) };
+        for (a, b) in [((-4.0, -4.0), (4.0, 4.0)), ((-4.0, 4.0), (4.0, -4.0))] {
+            ui.painter().line_segment([corner.center() + Vec2::from(a), corner.center() + Vec2::from(b)], egui::Stroke::new(1.5, c));
+        }
+        if touch.clicked() {
+            off = true;
+        }
+        if !done {
+            ui.add_space(4.0);
+            let (gear, steps, _) = how(kind);
+            egui::Frame::new().fill(STICKY).inner_margin(12.0).shadow(shadow()).show(ui, |ui| {
+                ui.set_width(each - 24.0);
+                ui.visuals_mut().override_text_color = Some(INK);
+                if !gear.is_empty() {
+                    ui.label(RichText::new(format!("Bring: {}", gear.join(", "))).strong().color(INK));
+                }
+                ui.label(steps);
+            });
+        }
+        off
+    }
+
+    fn choose(&mut self, ui: &mut Ui, board: &Board, level: &mut i32) {
+        ui.horizontal_wrapped(|ui| {
+            let left = DRAWN - self.picked.len();
+            ui.heading(match left {
+                0 => "Change the objectives".to_owned(),
+                1 => "Pick the last one from your board".to_owned(),
+                n => format!("Pick the {n} from your board"),
+            });
+            if left == 0 && ui.button("Done").clicked() {
+                self.change = false;
+            }
+            my_level(ui, level);
+        });
+        ui.add_space(4.0);
+        let columns = ((ui.available_width() / 380.0) as usize).clamp(1, 3);
+        let each = (ui.available_width() - 10.0 * (columns - 1) as f32) / columns as f32;
+        for line in board.side.chunks(columns) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                for o in line {
+                    self.choice(ui, o, *level, each);
+                }
+            });
+        }
+    }
+
+    fn choice(&mut self, ui: &mut Ui, o: &Objective, level: i32, width: f32) {
         let on = self.picked.iter().position(|p| p.0 == o.kind);
         let locked = level > 0 && o.level > level;
-        let (area, touch) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 8.0, 28.0), Sense::click());
-        let v = ui.visuals();
-        let fill = if on.is_some() { v.selection.bg_fill } else if touch.hovered() { v.widgets.hovered.weak_bg_fill } else { v.faint_bg_color };
-        let ink = if on.is_some() { Color32::WHITE } else if locked { v.weak_text_color() } else { v.text_color() };
-        let paint = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-        paint.rect_filled(area, 4.0, fill);
-        let room = area.width() - if locked { 110.0 } else { 60.0 };
-        let line = paint.layout_no_wrap(o.text.clone(), FontId::proportional(14.5), ink);
-        // Smaller letters rather than running into the price.
-        let line = if line.size().x > room { paint.layout_no_wrap(o.text.clone(), FontId::proportional((14.5 * room / line.size().x).max(10.0)), ink) } else { line };
-        paint.galley(egui::pos2(area.min.x + 10.0, area.center().y - line.size().y / 2.0), line, ink);
-        let right = if locked { format!("from level {}", o.level) } else { format!("${}", o.reward) };
-        paint.text(egui::pos2(area.max.x - 10.0, area.center().y), Align2::RIGHT_CENTER, right, FontId::proportional(13.0), if on.is_some() { Color32::WHITE } else { v.weak_text_color() });
-        if touch.on_hover_text(how(o.kind).1).clicked() {
+        let (area, touch) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
+        let touch = touch.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let paint = ui.painter().with_clip_rect(area.expand(2.0).intersect(ui.clip_rect()));
+        let faded = on.is_some() || locked;
+        paint.rect_filled(area, 1.0, if touch.hovered() { Color32::WHITE } else if faded { Color32::from_gray(120) } else { PAPER });
+        let right = if on.is_some() { "on the board".to_owned() } else if locked { format!("level {}", o.level) } else { format!("${}", o.reward) };
+        let right = paint.layout_no_wrap(right, FontId::proportional(12.5), Color32::from_gray(if faded { 50 } else { 90 }));
+        let room = width - right.size().x - 30.0;
+        let mut line = paint.layout_no_wrap(o.text.clone(), font(18.5), INK);
+        if line.size().x > room {
+            line = paint.layout_no_wrap(o.text.clone(), font(18.5 * room / line.size().x), INK);
+        }
+        paint.galley(egui::pos2(area.min.x + 10.0, area.center().y - line.size().y / 2.0), line, INK);
+        paint.galley(egui::pos2(area.max.x - 10.0 - right.size().x, area.center().y - right.size().y / 2.0), right, INK);
+        if touch.clicked() {
             match on {
                 Some(i) => { self.picked.remove(i); }
                 None => {
@@ -196,72 +334,96 @@ impl BoardTab {
                         self.picked.remove(0);
                     }
                     self.picked.push((o.kind, false));
+                    self.change &= self.picked.len() < DRAWN;
                 }
             }
         }
     }
 
-    fn plan(&mut self, ui: &mut Ui, board: &Board, map: &Map) {
+    /// Shortcuts and pay.
+    fn notes(&mut self, ui: &mut Ui, board: &Board, map: &Map) {
+        let kinds: Vec<i32> = self.picked.iter().map(|p| p.0).collect();
+        let pairs = together(&kinds);
+        if !pairs.is_empty() {
+            ui.label(RichText::new("Save time").strong().size(16.0));
+            for p in pairs {
+                ui.colored_label(GREEN, format!("\u{2022} {p}"));
+            }
+            ui.add_space(8.0);
+        }
         let size = map.size.clamp(0, 2) as usize;
-        let mut picked: Vec<(i32, bool)> = self.picked.clone();
-        picked.sort_by_key(|p| how(p.0).2);
-        if picked.is_empty() {
-            ui.label(RichText::new("What they mean").strong().size(16.0));
-            ui.label("The game draws 3 of these at random for every contract. Pick yours on the left, and the plan for them shows up here.");
-        } else {
-            let mut bring: Vec<&str> = Vec::new();
-            for (kind, _) in &picked {
-                for item in how(*kind).0 {
-                    if !bring.contains(item) {
-                        bring.push(item);
-                    }
-                }
-            }
-            if !bring.is_empty() {
-                ui.label(RichText::new("Bring").strong().size(16.0));
-                ui.colored_label(AMBER, bring.join(", "));
-                ui.add_space(8.0);
-            }
-            ui.label(RichText::new("In this order").strong().size(16.0));
-            for (n, (kind, done)) in picked.iter().enumerate() {
-                let Some(o) = board.side.iter().find(|o| o.kind == *kind) else { continue };
-                ui.add_space(4.0);
-                let mut now = *done;
-                let title = RichText::new(format!("{}. {}", n + 1, o.text)).strong();
-                let title = if now { title.strikethrough() } else { title };
-                if ui.checkbox(&mut now, title).changed() {
-                    if let Some(p) = self.picked.iter_mut().find(|p| p.0 == *kind) {
-                        p.1 = now;
-                    }
-                }
-                if !now {
-                    ui.indent(kind, |ui| {
-                        ui.label(how(*kind).1);
-                    });
-                }
-            }
-            let kinds: Vec<i32> = picked.iter().map(|p| p.0).collect();
-            let pairs = together(&kinds);
-            if !pairs.is_empty() {
-                ui.add_space(10.0);
-                ui.label(RichText::new("Save time").strong().size(16.0));
-                for p in pairs {
-                    ui.colored_label(GREEN, format!("\u{2022} {p}"));
-                }
-            }
-        }
-        ui.add_space(12.0);
+        let side: i32 = self.picked.iter().filter_map(|p| board.side.iter().find(|o| o.kind == p.0)).map(|o| o.reward).sum();
         ui.label(RichText::new("Pay").strong().size(16.0));
-        let side: i32 = picked.iter().filter_map(|p| board.side.iter().find(|o| o.kind == p.0)).map(|o| o.reward).sum();
-        ui.label(format!("Name the ghost: ${} on this {} map", board.ghost[size], ["small", "medium", "large"][size]));
-        ui.label(format!("Bone: ${}", board.bone[size]));
-        if side > 0 {
-            ui.label(format!("Your objectives: ${side}"));
-        }
-        ui.weak("Base amounts from the game files.");
-        ui.add_space(8.0);
-        ui.weak("What the objectives are and pay is from the game files. How to do them is advice.");
+        ui.label(format!("Name the ghost ${} on this {} map, bone ${}{}", board.ghost[size], ["small", "medium", "large"][size], board.bone[size],
+            if side > 0 { format!(", your objectives ${side}") } else { String::new() }));
+        ui.weak("Objectives and pay are from the game files, before any bonus. How to do them is advice.");
     }
+}
+
+const PAPER: Color32 = Color32::from_rgb(250, 250, 242);
+const STICKY: Color32 = Color32::from_rgb(250, 226, 130);
+const INK: Color32 = Color32::from_rgb(35, 33, 38);
+/// The colour of the check mark on the game's board.
+const MARK: Color32 = Color32::from_rgb(189, 46, 46);
+
+/// The handwriting of the game's board, or the normal font if the game no longer has it.
+pub const HAND: &str = "hand";
+
+fn font(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(HAND.into()))
+}
+
+fn hand(text: &str, size: f32) -> RichText {
+    RichText::new(text).font(font(size)).color(INK)
+}
+
+fn shadow() -> egui::Shadow {
+    egui::Shadow { offset: [2, 4], blur: 8, spread: 0, color: Color32::from_black_alpha(110) }
+}
+
+/// A strip of paper with a pin in it.
+fn strip(ui: &mut Ui, width: f32, height: f32, n: usize, add: impl FnOnce(&mut Ui)) -> Rect {
+    let area = egui::Frame::new().fill(PAPER).inner_margin(egui::Margin::symmetric(14, 6)).shadow(shadow()).show(ui, |ui| {
+        ui.set_width(width - 28.0);
+        ui.set_height(height - 12.0);
+        ui.horizontal_centered(add);
+    }).response.rect;
+    let pins = [Color32::from_rgb(200, 50, 45), Color32::from_rgb(60, 110, 200), Color32::from_rgb(225, 180, 40), Color32::from_rgb(60, 150, 80)];
+    let at = egui::pos2(area.center().x, area.min.y);
+    ui.painter().circle_filled(at + Vec2::new(1.5, 3.0), 6.0, Color32::from_black_alpha(90));
+    ui.painter().circle_filled(at, 6.0, pins[n % pins.len()]);
+    ui.painter().circle_filled(at + Vec2::new(-2.0, -2.0), 1.8, Color32::from_white_alpha(150));
+    area
+}
+
+fn empty(ui: &mut Ui, width: f32) {
+    let (area, _) = ui.allocate_exact_size(Vec2::new(width, 94.0), Sense::hover());
+    let pen = egui::Stroke::new(1.5, Color32::from_black_alpha(110));
+    let edge = [area.left_top(), area.right_top(), area.right_bottom(), area.left_bottom(), area.left_top()];
+    ui.painter().extend(egui::Shape::dashed_line(&edge, pen, 8.0, 6.0));
+    ui.painter().text(area.center(), Align2::CENTER_CENTER, "pick one below", font(22.0), Color32::from_black_alpha(170));
+}
+
+/// Cork with a wooden frame, drawn here so it needs no picture.
+fn board_back(area: Rect) -> egui::Shape {
+    let mut out = vec![
+        egui::Shape::rect_filled(area, 6.0, Color32::from_rgb(72, 48, 30)),
+        egui::Shape::rect_filled(area.shrink(7.0), 2.0, Color32::from_rgb(176, 130, 84)),
+    ];
+    let inside = area.shrink(9.0);
+    let mut seed = 7u32;
+    let mut roll = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / (1u32 << 24) as f32
+    };
+    let grains = (inside.area() / 260.0).min(3500.0) as usize;
+    for _ in 0..grains {
+        let at = egui::pos2(inside.min.x + roll() * inside.width(), inside.min.y + roll() * inside.height());
+        let dark = roll() > 0.4;
+        let size = Vec2::new(1.0 + roll() * 3.0, 1.0 + roll() * 1.8);
+        out.push(egui::Shape::rect_filled(Rect::from_min_size(at, size), 1.0, if dark { Color32::from_rgba_unmultiplied(110, 72, 40, 120) } else { Color32::from_rgba_unmultiplied(214, 172, 122, 130) }));
+    }
+    egui::Shape::Vec(out)
 }
 
 fn my_level(ui: &mut Ui, level: &mut i32) {
