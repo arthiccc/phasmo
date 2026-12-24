@@ -1,0 +1,816 @@
+//! Pictures for the collection, read from the game when they are needed: card and badge images, and trophies drawn from their 3D models.
+use crate::collect::Item;
+use crate::game::Res;
+use crate::level::{self, ptrs, rotate, vec3, Picture, Sprite};
+use crate::unity::{Cursor, SerializedFile, MONO_BEHAVIOUR};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+type V3 = [f32; 3];
+const CARDS: &str = "sharedassets0.assets";
+const LOBBY: &str = "level2";
+const RESOURCE_MANAGER: i32 = 147;
+const SPRITE: i32 = 213;
+const TEXTURE: i32 = 28;
+const TRANSFORM: i32 = 4;
+const RECT_TRANSFORM: i32 = 224;
+const MESH_FILTER: i32 = 33;
+const MESH_RENDERER: i32 = 23;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Art {
+    Sprite(Sprite),
+    /// An object in the lobby.
+    Model(i64),
+}
+
+/// The pictures of one item. The first is the main one.
+#[derive(Clone, Debug, Default)]
+pub struct Arts {
+    pub main: Option<Art>,
+    /// The shiny layer of a foil card.
+    pub foil: Option<Art>,
+    /// Badges that move have more than one.
+    pub frames: Vec<Art>,
+}
+
+/// Every object of a class, with its id.
+fn all(f: &mut SerializedFile, names: &HashMap<i64, String>, classes: &[&str]) -> Res<Vec<(i64, Vec<u8>)>> {
+    let globals = f.externals.iter().position(|e| e == "globalgamemanagers.assets").map(|i| i as i32 + 1);
+    let ids: Vec<i64> = f.objects.iter().filter(|o| o.class_id == MONO_BEHAVIOUR && f.scripts.get(o.script.max(0) as usize)
+        .is_some_and(|(file, id)| Some(*file) == globals && names.get(id).is_some_and(|n| classes.contains(&n.as_str())))).map(|o| o.path_id).collect();
+    ids.into_iter().map(|id| Ok((id, f.raw(id)?))).collect()
+}
+
+struct Theme {
+    badges: Vec<Art>,
+    card: Option<Art>,
+    foil: Option<Art>,
+}
+
+struct Cosmetic {
+    icon: String,
+    category: i32,
+    about: String,
+    theme: i64,
+    foil: bool,
+    /// The foil version of this one.
+    other: i64,
+}
+
+fn cosmetic(raw: &[u8], badge: bool) -> Res<Cosmetic> {
+    let (mut c, _) = crate::game::fields(raw)?;
+    let icon = c.string()?;
+    let category = c.i32()?;
+    c.string()?; // name
+    let about = c.string()?;
+    let mut out = Cosmetic { icon, category, about, theme: 0, foil: false, other: 0 };
+    if badge {
+        c.i32()?; // price
+        c.string()?; // requirement
+        c.string()?; // promotion
+        c.take(5 * 4 + 4)?; // level, prestige, premium, source, collaboration, limited time
+        c.string()?; // first day
+        c.string()?; // last day
+        c.string()?; // id
+        out.theme = c.ptr()?.1;
+        out.foil = c.i32()? != 0;
+        c.take(8)?; // foil without base, has a foil version
+        out.other = c.ptr()?.1;
+    }
+    Ok(out)
+}
+
+/// Finds the pictures of ID cards, badges and charms, by the key of the text that tells how to get them.
+fn cards(data: &Path, scripts: &HashMap<i64, String>) -> Res<HashMap<String, Arts>> {
+    let mut f = SerializedFile::open(&data.join(CARDS))?;
+    let externals = f.externals.clone();
+    let sprite = |(file, id): (i32, i64)| -> Option<Art> {
+        let name = if file == 0 { CARDS } else { externals.get(file as usize - 1)? };
+        (id != 0).then(|| Art::Sprite((name.to_owned(), id)))
+    };
+    let mut themes = HashMap::new();
+    for (id, raw) in all(&mut f, scripts, &["Prestige"])? {
+        let (mut c, _) = crate::game::fields(&raw)?;
+        c.i32()?; // role
+        let badges = ptrs(&mut c)?.into_iter().filter_map(sprite).collect();
+        themes.insert(id, Theme { badges, card: sprite(c.ptr()?), foil: sprite(c.ptr()?) });
+    }
+    let mut list = Vec::new();
+    for (id, raw) in all(&mut f, scripts, &["BadgeCosmeticData"])? {
+        list.push((id, cosmetic(&raw, true)?));
+    }
+    let mut out: HashMap<String, Arts> = HashMap::new();
+    let arts = |x: &Cosmetic| -> Option<Arts> {
+        let t = themes.get(&x.theme)?;
+        Some(if x.category == 100 {
+            Arts { main: t.card.clone(), foil: t.foil.clone().filter(|f| x.foil && Some(f) != t.card.as_ref()), frames: Vec::new() }
+        } else {
+            Arts { main: t.badges.first().cloned(), foil: None, frames: if t.badges.len() > 1 { t.badges.clone() } else { Vec::new() } }
+        })
+    };
+    let key = |x: &Cosmetic| {
+        let base = x.about.trim_end_matches("_Desc");
+        // Some cards carry the text of the badge, and the other way around.
+        match x.category {
+            100 => base.replace("SpecialBadge_", "IDBadge_"),
+            300 => base.replace("IDBadge_", "SpecialBadge_"),
+            _ => base.to_owned(),
+        }
+    };
+    // Prestige 1 to 10 come before their foil versions at 11 to 20, which are not linked to each other.
+    for (_, x) in list.iter().filter(|(_, x)| !x.foil) {
+        let Some(a) = arts(x) else { continue };
+        out.entry(format!("{}#1", key(x))).or_insert(a);
+        if let Some(a) = list.iter().find(|(id, _)| *id == x.other).and_then(|(_, x)| arts(x)) {
+            out.entry(format!("{}#2", key(x))).or_insert(a);
+        }
+    }
+    let linked: Vec<i64> = list.iter().map(|(_, x)| x.other).collect();
+    for (_, x) in list.iter().filter(|(id, x)| x.foil && !linked.contains(id)) {
+        let base = key(x);
+        let n = if out.contains_key(&format!("{base}#1")) { 2 } else { 1 };
+        if let Some(a) = arts(x) {
+            out.entry(format!("{base}#{n}")).or_insert(a);
+        }
+    }
+
+    // Charms name their icon, and a table in another file says where that is.
+    let charms: Vec<Cosmetic> = all(&mut f, scripts, &["ClothingCosmeticData"])?.iter().filter_map(|(_, raw)| cosmetic(raw, false).ok())
+        .filter(|x| x.about.starts_with("Custom_Slot_Charm_")).collect();
+    let icons = icons(data, &charms.iter().map(|x| x.icon.to_lowercase()).collect::<Vec<_>>()).unwrap_or_default();
+    for x in charms {
+        if let Some(s) = icons.get(&x.icon.to_lowercase()) {
+            out.insert(format!("{}#1", key(&x)), Arts { main: Some(Art::Sprite(s.clone())), ..Default::default() });
+        }
+    }
+    Ok(out)
+}
+
+fn icons(data: &Path, wanted: &[String]) -> Res<HashMap<String, Sprite>> {
+    let mut f = SerializedFile::open(&data.join("globalgamemanagers"))?;
+    let id = f.objects.iter().find(|o| o.class_id == RESOURCE_MANAGER).ok_or("no table of resources")?.path_id;
+    let raw = f.raw(id)?;
+    let mut c = Cursor::new(&raw);
+    let mut found: Vec<(String, i32, i64)> = Vec::new();
+    for _ in 0..c.count()? {
+        let name = c.string()?;
+        let (file, id) = c.ptr()?;
+        if wanted.contains(&name) {
+            found.push((name, file, id));
+        }
+    }
+    let mut files: HashMap<i32, SerializedFile> = HashMap::new();
+    let mut out: HashMap<String, Sprite> = HashMap::new();
+    for class in [SPRITE, TEXTURE] {
+        for (name, file, id) in &found {
+            let Some(path) = f.externals.get((*file as usize).wrapping_sub(1)) else { continue };
+            if !files.contains_key(file) {
+                files.insert(*file, SerializedFile::open(&data.join(path))?);
+            }
+            if files[file].find(*id).is_some_and(|o| o.class_id == class) && !out.contains_key(name) {
+                out.insert(name.clone(), (path.clone(), *id));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Lobby objects of achievements that are not named after the title.
+const TROPHIES: &[(&str, &str)] = &[
+    ("I", "Prestige 1"), ("II", "Prestige 2"), ("III", "Prestige 3"), ("No More Training Wheels", "Training"), ("Flawless Execution", "Flawless Exectution"),
+    ("Bronze Hunter", "Apoc_Bronze"), ("Silver Hunter", "Apoc_Silver"), ("Gold Hunter", "Apoc_Gold"),
+];
+
+/// Gives every item its pictures. `lobby` holds the names and ids of what stands in the lobby.
+pub fn attach(items: &mut [Item], lobby: &[(String, i64)], data: &Path, scripts: &HashMap<i64, String>) -> Res<()> {
+    for i in items.iter_mut().filter(|i| i.set == 2) {
+        let alias = TROPHIES.iter().find(|t| t.0 == i.name).map(|t| t.1);
+        i.art.main = lobby.iter().find(|(n, _)| match alias {
+            Some(a) => n == a,
+            None => n.trim() == i.name || n.trim().ends_with(&format!(" {}", i.name)),
+        }).map(|(_, id)| Art::Model(*id));
+    }
+    let mut found = cards(data, scripts)?;
+    for i in items.iter_mut() {
+        if let Some(a) = found.remove(&i.key) {
+            i.art = a;
+        }
+    }
+    Ok(())
+}
+
+struct Part {
+    points: Vec<V3>,
+    normals: Vec<V3>,
+    uv: Vec<[f32; 2]>,
+    faces: Vec<[u32; 3]>,
+    colour: V3,
+    skin: Option<Arc<Picture>>,
+    /// See-through where the texture is.
+    cut: bool,
+}
+
+/// An object from the lobby, centred on zero.
+pub struct Model {
+    parts: Vec<Part>,
+    /// The distance to the furthest point.
+    radius: f32,
+    /// The angle that shows its front.
+    pub view: (f32, f32),
+}
+
+/// Reads pictures and models, and keeps the files and textures it has already seen.
+pub struct Reader {
+    data: PathBuf,
+    files: HashMap<String, SerializedFile>,
+    skins: HashMap<Sprite, Option<Arc<Picture>>>,
+}
+
+struct Mesh {
+    /// First index, number of indices and the number added to each.
+    groups: Vec<(usize, usize, u32)>,
+    points: Vec<V3>,
+    normals: Vec<V3>,
+    uv: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+}
+
+fn half(v: u16) -> f32 {
+    let (sign, e, m) = (if v >> 15 == 1 { -1.0 } else { 1.0 }, (v >> 10 & 31) as i32, (v & 1023) as f32);
+    sign * if e == 0 { m * 2f32.powi(-24) } else { (1.0 + m / 1024.0) * 2f32.powi(e - 15) }
+}
+
+fn mesh(data: &Path, raw: &[u8]) -> Res<Mesh> {
+    let mut c = Cursor::new(raw);
+    c.string()?;
+    let mut groups = Vec::new();
+    for _ in 0..c.count()? {
+        let (first, count, shape, base) = (c.count()?, c.count()?, c.i32()?, c.i32()? as u32);
+        c.take(8 + 24)?; // vertices, box
+        if shape == 0 {
+            groups.push((first, count, base));
+        }
+    }
+    let skip = |c: &mut Cursor, size: usize| -> std::io::Result<()> {
+        let n = c.count()?;
+        c.take(n * size)?;
+        c.align();
+        Ok(())
+    };
+    skip(&mut c, 40)?; // blend shapes: vertices, shapes, channels, weights
+    skip(&mut c, 12)?;
+    for _ in 0..c.count()? {
+        c.string()?;
+        c.take(12)?;
+    }
+    skip(&mut c, 4)?;
+    skip(&mut c, 64)?; // bind poses
+    skip(&mut c, 4)?; // bone names
+    c.take(4)?;
+    skip(&mut c, 24)?; // bone boxes
+    skip(&mut c, 4)?; // bone weights
+    if c.u8()? != 0 {
+        return Err("the model is compressed".into());
+    }
+    c.take(3)?;
+    let wide = c.i32()? != 0;
+    let n = c.count()?;
+    let index = c.take(n)?;
+    c.align();
+    let count = c.count()?;
+    let mut channels = Vec::new();
+    for _ in 0..c.count()? {
+        let b = c.take(4)?;
+        channels.push((b[0] as usize, b[1] as usize, b[2], (b[3] & 15) as usize));
+    }
+    let n = c.count()?;
+    let inside = c.take(n)?;
+    c.align();
+    for _ in 0..4 {
+        c.take(12)?; // packed positions, texture places, normals, tangents
+        skip(&mut c, 1)?;
+        c.take(4)?;
+    }
+    for _ in 0..3 {
+        c.take(4)?; // packed weights and signs
+        skip(&mut c, 1)?;
+        c.take(4)?;
+    }
+    c.take(12)?; // packed colours
+    skip(&mut c, 1)?;
+    c.take(4)?;
+    for _ in 0..2 {
+        c.take(4)?; // packed bones and triangles
+        skip(&mut c, 1)?;
+        c.take(4)?;
+    }
+    c.take(4 + 24 + 4 + 4)?; // texture info, box, usage, cooking
+    skip(&mut c, 1)?; // collision shapes
+    skip(&mut c, 1)?;
+    c.take(8)?; // metrics
+    let (offset, size, path) = (c.i64()? as u64, c.count()?, c.string()?);
+    let outside;
+    let bytes = if size > 0 {
+        outside = level::stream(data, &path, offset, size)?;
+        &outside[..]
+    } else {
+        inside
+    };
+
+    let width = |format: u8| match format { 0 | 10 | 11 => 4, 1 | 4 | 5 | 8 | 9 => 2, _ => 1 };
+    let streams = channels.iter().map(|c| c.0).max().unwrap_or(0) + 1;
+    let mut starts = Vec::new();
+    let mut at = 0;
+    for s in 0..streams {
+        let stride: usize = channels.iter().filter(|c| c.0 == s).map(|c| c.3 * width(c.2)).sum::<usize>().div_ceil(4) * 4;
+        starts.push((at, stride));
+        at = (at + stride * count).div_ceil(16) * 16;
+    }
+    let get = |channel: usize, want: usize| -> Vec<Vec<f32>> {
+        let Some(&(s, offset, format, n)) = channels.get(channel).filter(|c| c.3 >= want) else { return Vec::new() };
+        let (start, stride) = starts[s];
+        let w = width(format);
+        (0..count).map(|i| (0..want.min(n)).map(|k| {
+            let at = start + i * stride + offset + k * w;
+            let Some(b) = bytes.get(at..at + w) else { return f32::NAN };
+            match format {
+                0 => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                1 => half(u16::from_le_bytes([b[0], b[1]])),
+                2 => b[0] as f32 / 255.0,
+                3 => b[0] as i8 as f32 / 127.0,
+                4 => u16::from_le_bytes([b[0], b[1]]) as f32 / 65535.0,
+                5 => i16::from_le_bytes([b[0], b[1]]) as f32 / 32767.0,
+                _ => f32::NAN,
+            }
+        }).collect()).collect()
+    };
+    let points: Vec<V3> = get(0, 3).iter().map(|v| [v[0], v[1], v[2]]).collect();
+    if points.is_empty() || points.iter().flatten().any(|v| !v.is_finite()) {
+        return Err("the model is cut short".into());
+    }
+    let normals = get(1, 3).iter().map(|v| [v[0], v[1], v[2]]).collect();
+    let uv = get(4, 2).iter().map(|v| [v[0], v[1]]).collect();
+    let indices = if wide {
+        index.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+    } else {
+        index.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u32).collect()
+    };
+    let step = if wide { 4 } else { 2 };
+    for g in &mut groups {
+        g.0 /= step;
+    }
+    Ok(Mesh { groups, points, normals, uv, indices })
+}
+
+/// What a trophy is painted with.
+#[derive(Debug, Default, PartialEq)]
+struct Paint {
+    name: String,
+    texture: Option<(i32, i64)>,
+    colour: V3,
+    cut: bool,
+}
+
+fn paint(raw: &[u8]) -> Res<Paint> {
+    let mut c = Cursor::new(raw);
+    let mut out = Paint { name: c.string()?, colour: [1.0; 3], ..Default::default() };
+    c.ptr()?; // shader
+    for _ in 0..2 {
+        for _ in 0..c.count()? {
+            c.string()?; // keywords
+        }
+    }
+    c.take(4 + 4 + 4)?; // light flags, two switches, queue
+    for _ in 0..2 * c.count()? {
+        c.string()?; // tags
+    }
+    for _ in 0..c.count()? {
+        c.string()?; // passes
+    }
+    let mut best = 0;
+    for _ in 0..c.count()? {
+        let name = c.string()?;
+        let p = c.ptr()?;
+        c.take(16)?;
+        let rank = match name.as_str() { "_BaseMap" => 3, "_Albedo" => 2, "_MainTex" => 1, _ => 0 };
+        if p.1 != 0 && rank > best {
+            (best, out.texture) = (rank, Some(p));
+        }
+    }
+    for _ in 0..c.count()? {
+        c.string()?;
+        c.i32()?;
+    }
+    for _ in 0..c.count()? {
+        let name = c.string()?;
+        let v = c.f32()?;
+        out.cut |= name == "_AlphaClip" && v > 0.0;
+    }
+    for _ in 0..c.count()? {
+        let name = c.string()?;
+        let v = vec3(&mut c)?;
+        c.f32()?;
+        if name == "_BaseColor" {
+            out.colour = v.map(|v| v.clamp(0.0, 1.0));
+        }
+    }
+    Ok(out)
+}
+
+/// Turn, place and size, from the object itself up to the world.
+type Steps = Vec<([f32; 4], V3, V3)>;
+
+impl Reader {
+    pub fn new(data: &Path) -> Self {
+        Self { data: data.to_owned(), files: HashMap::new(), skins: HashMap::new() }
+    }
+
+    fn file(&mut self, name: &str) -> Res<&mut SerializedFile> {
+        if !self.files.contains_key(name) {
+            self.files.insert(name.to_owned(), SerializedFile::open(&self.data.join(name))?);
+        }
+        Ok(self.files.get_mut(name).unwrap())
+    }
+
+    fn follow(&mut self, own: &str, (file, id): (i32, i64)) -> Res<Sprite> {
+        let name = if file == 0 { own.to_owned() } else { self.file(own)?.externals.get(file as usize - 1).ok_or("bad file number")?.clone() };
+        Ok((name, id))
+    }
+
+    /// A sprite without its empty border, about `want` pixels on its longest side.
+    pub fn sprite(&mut self, (name, id): &Sprite, want: usize) -> Res<Picture> {
+        let f = self.file(name)?;
+        let (texture, rect) = if f.find(*id).is_some_and(|o| o.class_id == TEXTURE) {
+            ((name.clone(), *id), None)
+        } else {
+            let (t, r) = level::placed(f, name, *id)?;
+            (t, Some(r))
+        };
+        let raw = self.file(&texture.0)?.raw(texture.1)?;
+        let mut c = Cursor::new(&raw);
+        c.string()?;
+        c.i32()?;
+        let full = [c.count()? as f32, c.count()? as f32];
+        let rect = rect.unwrap_or([0.0, 0.0, full[0], full[1]]);
+        let mut halve = 0;
+        while rect[2].max(rect[3]) / (2 << halve) as f32 >= want as f32 {
+            halve += 1;
+        }
+        let p = level::texture(&self.data, &raw, halve)?;
+        let scale = p.size[0] as f32 / full[0];
+        let [x, y, w, h] = rect.map(|v| (v * scale).round() as usize);
+        crop(&p, x, p.size[1].saturating_sub(y + h), w, h)
+    }
+
+    fn skin(&mut self, key: Sprite) -> Option<Arc<Picture>> {
+        if let Some(s) = self.skins.get(&key) {
+            return s.clone();
+        }
+        let read = |me: &mut Self| -> Res<Picture> {
+            let raw = me.file(&key.0)?.raw(key.1)?;
+            let mut c = Cursor::new(&raw);
+            c.string()?;
+            c.i32()?;
+            let side = c.count()?.max(c.count()?);
+            level::texture(&me.data, &raw, (side / 1024).max(1).ilog2())
+        };
+        let s = read(self).ok().map(Arc::new);
+        self.skins.insert(key, s.clone());
+        s
+    }
+
+    /// Adds what can be seen of an object and everything under it.
+    fn gather(&mut self, object: i64, above: &Steps, depth: u32, parts: &mut Vec<Part>) -> Res<()> {
+        let f = self.file(LOBBY)?;
+        let raw = f.raw(object)?;
+        let mut c = Cursor::new(&raw);
+        let components = ptrs(&mut c)?;
+        c.i32()?; // layer
+        let name = c.string()?;
+        // What the player does not have yet is switched off one step below the top.
+        let on = raw.last() == Some(&1);
+        if !on && depth > 1 || name.contains("LOD1") || name.contains("LOD2") {
+            return Ok(());
+        }
+        let (mut shape, mut paints, mut place, mut below) = (None, Vec::new(), None, Vec::new());
+        for (_, id) in components {
+            let Some(class) = f.find(id).map(|o| o.class_id) else { continue };
+            if ![TRANSFORM, RECT_TRANSFORM, MESH_FILTER, MESH_RENDERER].contains(&class) {
+                continue;
+            }
+            let raw = f.raw(id)?;
+            let mut c = Cursor::new(&raw);
+            c.ptr()?;
+            match class {
+                MESH_FILTER => shape = Some(c.ptr()?),
+                MESH_RENDERER => {
+                    c.take(60)?;
+                    paints = ptrs(&mut c)?;
+                }
+                _ => {
+                    let turn = [c.f32()?, c.f32()?, c.f32()?, c.f32()?];
+                    place = Some((turn, vec3(&mut c)?, vec3(&mut c)?));
+                    below = ptrs(&mut c)?;
+                }
+            }
+        }
+        let mut steps = vec![place.ok_or("an object without a place")?];
+        steps.extend(above.iter().copied());
+        if let Some(shape) = shape.filter(|s| s.1 != 0 && !paints.is_empty()) {
+            // Flames and glow use shapes built into the engine, which are not in the game's files.
+            if let Err(e) = self.part(shape, &paints, &steps, name.starts_with("Tarot_Card"), parts) {
+                if std::env::var_os("PHASMO_MARKERS").is_some() {
+                    eprintln!("{name}: {e}");
+                }
+            }
+        }
+        for (_, t) in below {
+            let raw = self.file(LOBBY)?.raw(t)?;
+            self.gather(Cursor::new(&raw).ptr()?.1, &steps, depth + 1, parts)?;
+        }
+        Ok(())
+    }
+
+    fn part(&mut self, shape: (i32, i64), paints: &[(i32, i64)], steps: &Steps, card: bool, parts: &mut Vec<Part>) -> Res<()> {
+        let (name, id) = self.follow(LOBBY, shape)?;
+        let raw = self.file(&name)?.raw(id)?;
+        let mesh = mesh(&self.data, &raw)?;
+        let world = |mut p: V3, whole: bool| {
+            for (turn, place, scale) in steps {
+                p = std::array::from_fn(|i| if whole { p[i] * scale[i] } else { p[i] / if scale[i] == 0.0 { 1.0 } else { scale[i] } });
+                p = rotate(*turn, p);
+                if whole {
+                    p = std::array::from_fn(|i| p[i] + place[i]);
+                }
+            }
+            p
+        };
+        let points: Vec<V3> = mesh.points.iter().map(|p| world(*p, true)).collect();
+        let normals: Vec<V3> = mesh.normals.iter().map(|p| unit(world(*p, false))).collect();
+        for (n, (first, count, base)) in mesh.groups.iter().enumerate() {
+            let Some(p) = paints.get(n) else { continue };
+            let (file, id) = self.follow(LOBBY, *p)?;
+            let raw = self.file(&file)?.raw(id)?;
+            let mut p = paint(&raw)?;
+            let own = file.clone();
+            if card {
+                // Cards lie face down as blanks until they are found.
+                if let Some(real) = self.tarot(&file) {
+                    p = real;
+                }
+            }
+            if p.texture.is_none() && ["noise", "liqu", "flame", "fire", "glow", "ice"].iter().any(|w| p.name.to_lowercase().contains(w)) {
+                continue;
+            }
+            let skin = match p.texture {
+                Some(t) => {
+                    let key = self.follow(&own, t)?;
+                    self.skin(key)
+                }
+                None => None,
+            };
+            let faces = mesh.indices.get(*first..first + count).ok_or("the model is cut short")?.chunks_exact(3)
+                .map(|t| [t[0] + base, t[1] + base, t[2] + base]).filter(|t| t.iter().all(|i| (*i as usize) < points.len())).collect();
+            parts.push(Part { points: points.clone(), normals: normals.clone(), uv: mesh.uv.clone(), faces, colour: p.colour, skin, cut: p.cut });
+        }
+        Ok(())
+    }
+
+    fn tarot(&mut self, file: &str) -> Option<Paint> {
+        let f = self.file(file).ok()?;
+        let ids: Vec<i64> = f.objects.iter().filter(|o| o.class_id == 21).map(|o| o.path_id).collect();
+        ids.into_iter().filter_map(|id| paint(&f.raw(id).ok()?).ok()).find(|p| p.name == "Tarot Cards" && p.texture.is_some())
+    }
+
+    fn name(&mut self, object: i64) -> Res<String> {
+        let raw = self.file(LOBBY)?.raw(object)?;
+        let mut c = Cursor::new(&raw);
+        ptrs(&mut c)?;
+        c.i32()?;
+        Ok(c.string()?)
+    }
+
+    pub fn model(&mut self, object: i64) -> Res<Model> {
+        // Everything above the object, so it stands the way it does in the lobby.
+        let f = self.file(LOBBY)?;
+        let raw = f.raw(object)?;
+        let mut above = Steps::new();
+        let mut next = ptrs(&mut Cursor::new(&raw))?.into_iter().map(|p| p.1)
+            .find(|id| f.find(*id).is_some_and(|o| o.class_id == TRANSFORM || o.class_id == RECT_TRANSFORM)).unwrap_or(0);
+        let mut first = true;
+        let mut front = [0.0, 0.0, 1.0];
+        while next != 0 {
+            let raw = f.raw(next)?;
+            let mut c = Cursor::new(&raw);
+            c.ptr()?;
+            let turn = [c.f32()?, c.f32()?, c.f32()?, c.f32()?];
+            let step = (turn, vec3(&mut c)?, vec3(&mut c)?);
+            ptrs(&mut c)?;
+            next = c.ptr()?.1;
+            front = rotate(turn, front);
+            if !first {
+                above.push(step);
+            }
+            first = false;
+        }
+        let mut parts = Vec::new();
+        self.gather(object, &above, 0, &mut parts)?;
+        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in parts.iter().flat_map(|p| &p.points) {
+            for i in 0..3 {
+                low[i] = low[i].min(p[i]);
+                high[i] = high[i].max(p[i]);
+            }
+        }
+        let mid: V3 = std::array::from_fn(|i| (low[i] + high[i]) / 2.0);
+        let mut radius = 0f32;
+        for p in parts.iter_mut().flat_map(|p| &mut p.points) {
+            *p = std::array::from_fn(|i| p[i] - mid[i]);
+            radius = radius.max(dot(*p, *p).sqrt());
+        }
+        if radius <= 0.0 {
+            return Err("the model could not be read".into());
+        }
+        // Seen a little from the side and from above. Cards lie flat.
+        let view = if self.name(object)?.starts_with("Tarot_Card") {
+            (0.0, 1.5)
+        } else if front[0].hypot(front[2]) > 0.9 {
+            (front[0].atan2(-front[2]) + 0.45, 0.3)
+        } else {
+            (0.45, 0.3)
+        };
+        Ok(Model { parts, radius, view })
+    }
+}
+
+fn dot(a: V3, b: V3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn unit(v: V3) -> V3 {
+    let n = dot(v, v).sqrt().max(1e-12);
+    v.map(|x| x / n)
+}
+
+/// Cuts a piece out of a picture and drops the see-through border around it.
+fn crop(p: &Picture, x: usize, y: usize, w: usize, h: usize) -> Res<Picture> {
+    let (right, bottom) = ((x + w).min(p.size[0]), (y + h).min(p.size[1]));
+    let (mut a, mut b) = ([usize::MAX; 2], [0; 2]);
+    for row in y..bottom {
+        for col in x..right {
+            if p.rgba[(row * p.size[0] + col) * 4 + 3] > 8 {
+                a = [a[0].min(col), a[1].min(row)];
+                b = [b[0].max(col + 1), b[1].max(row + 1)];
+            }
+        }
+    }
+    if a[0] >= b[0] {
+        return Err("the picture is empty".into());
+    }
+    let rgba = (a[1]..b[1]).flat_map(|row| &p.rgba[(row * p.size[0] + a[0]) * 4..(row * p.size[0] + b[0]) * 4]).copied().collect();
+    Ok(Picture { size: [b[0] - a[0], b[1] - a[1]], rgba })
+}
+
+impl Model {
+    /// Draws the model seen from `yaw` and `pitch` (radians) on a see-through square.
+    pub fn draw(&self, (yaw, pitch): (f32, f32), side: usize) -> Picture {
+        const FINE: usize = 2;
+        let n = side * FINE;
+        let (sy, cy) = yaw.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
+        let turn = |p: V3| -> V3 {
+            let (x, z) = (p[0] * cy + p[2] * sy, p[2] * cy - p[0] * sy);
+            [x, p[1] * cp + z * sp, z * cp - p[1] * sp]
+        };
+        // Fits the picture, not the ball around the model, so long thin things are not tiny.
+        let seen: Vec<Vec<V3>> = self.parts.iter().map(|p| p.points.iter().map(|p| turn(*p)).collect()).collect();
+        let reach = seen.iter().flatten().fold(self.radius * 0.35, |r, p| r.max(p[0].abs()).max(p[1].abs()));
+        let scale = n as f32 * 0.47 / reach;
+        let mid = n as f32 / 2.0;
+        let sun = unit([-0.45, 0.75, -0.75]);
+        let mut depth = vec![f32::MAX; n * n];
+        let mut out = vec![[0f32; 4]; n * n];
+        for (part, seen) in self.parts.iter().zip(&seen) {
+            for f in &part.faces {
+                let v = f.map(|i| seen[i as usize]);
+                let s = v.map(|p| [mid + p[0] * scale, mid - p[1] * scale]);
+                let area = (s[1][0] - s[0][0]) * (s[2][1] - s[0][1]) - (s[1][1] - s[0][1]) * (s[2][0] - s[0][0]);
+                if area.abs() < 1e-6 {
+                    continue;
+                }
+                let e = |a: V3, b: V3| -> V3 { std::array::from_fn(|i| b[i] - a[i]) };
+                let (a, b) = (e(v[0], v[1]), e(v[0], v[2]));
+                let flat = unit([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
+                let normals = f.map(|i| part.normals.get(i as usize).map_or(flat, |x| turn(*x)));
+                let edge = |i: usize, f: fn(f32, f32) -> f32| f(f(s[0][i], s[1][i]), s[2][i]);
+                let from = [edge(0, f32::min).max(0.0) as usize, edge(1, f32::min).max(0.0) as usize];
+                let to = [(edge(0, f32::max) as usize + 1).min(n), (edge(1, f32::max) as usize + 1).min(n)];
+                for y in from[1]..to[1] {
+                    for x in from[0]..to[0] {
+                        let p = [x as f32 + 0.5, y as f32 + 0.5];
+                        let w1 = ((p[0] - s[0][0]) * (s[2][1] - s[0][1]) - (p[1] - s[0][1]) * (s[2][0] - s[0][0])) / area;
+                        let w2 = ((s[1][0] - s[0][0]) * (p[1] - s[0][1]) - (s[1][1] - s[0][1]) * (p[0] - s[0][0])) / area;
+                        let w = [1.0 - w1 - w2, w1, w2];
+                        if w.iter().any(|w| *w < 0.0) {
+                            continue;
+                        }
+                        let z = w[0] * v[0][2] + w[1] * v[1][2] + w[2] * v[2][2];
+                        let at = y * n + x;
+                        if z >= depth[at] {
+                            continue;
+                        }
+                        let mut c = [part.colour[0], part.colour[1], part.colour[2]];
+                        if let Some(skin) = part.skin.as_ref().filter(|_| !part.uv.is_empty()) {
+                            let uv: [f32; 2] = std::array::from_fn(|k| (0..3).map(|i| w[i] * part.uv[f[i] as usize][k]).sum::<f32>());
+                            let t = sample(skin, uv);
+                            if part.cut && t[3] < 0.5 {
+                                continue;
+                            }
+                            c = std::array::from_fn(|i| c[i] * t[i]);
+                        }
+                        let mut m = unit(std::array::from_fn(|k| (0..3).map(|i| w[i] * normals[i][k]).sum()));
+                        if m[2] > 0.0 && normals[0] == flat {
+                            m = m.map(|v| -v);
+                        }
+                        // Game textures are dark, as the game adds its own lamps.
+                        let light = 0.55 + 0.75 * dot(m, sun).max(0.0) + 0.15 * (-m[2]).max(0.0);
+                        depth[at] = z;
+                        out[at] = [(c[0] * light).min(1.0), (c[1] * light).min(1.0), (c[2] * light).min(1.0), 1.0];
+                    }
+                }
+            }
+        }
+        let mut rgba = Vec::with_capacity(side * side * 4);
+        for y in 0..side {
+            for x in 0..side {
+                let mut sum = [0f32; 4];
+                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                    let p = out[(y * FINE + dy) * n + x * FINE + dx];
+                    for i in 0..4 {
+                        sum[i] += p[i];
+                    }
+                }
+                let a = sum[3].max(1.0);
+                rgba.extend([sum[0] / a, sum[1] / a, sum[2] / a, sum[3] / 4.0].map(|v| (v * 255.0) as u8));
+            }
+        }
+        Picture { size: [side, side], rgba }
+    }
+
+    pub fn textured(&self) -> bool {
+        self.parts.iter().any(|p| p.skin.is_some())
+    }
+    pub fn corners(&self) -> usize {
+        self.parts.iter().map(|p| p.points.len()).sum()
+    }
+}
+
+fn sample(p: &Picture, uv: [f32; 2]) -> [f32; 4] {
+    let [w, h] = p.size;
+    let x = ((uv[0] - uv[0].floor()) * w as f32) as usize;
+    let y = ((1.0 - (uv[1] - uv[1].floor())) * h as f32) as usize;
+    let at = (y.min(h - 1) * w + x.min(w - 1)) * 4;
+    std::array::from_fn(|i| p.rgba[at + i] as f32 / 255.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_floats() {
+        assert_eq!([half(0x3c00), half(0xc000), half(0x3800), half(0)], [1.0, -2.0, 0.5, 0.0]);
+    }
+
+    #[test]
+    fn border_is_dropped() {
+        let mut p = Picture { size: [4, 4], rgba: vec![0; 64] };
+        p.rgba[(4 + 2) * 4..][..4].copy_from_slice(&[9, 8, 7, 255]);
+        let c = crop(&p, 0, 0, 4, 4).unwrap();
+        assert_eq!((c.size, c.rgba), ([1, 1], vec![9, 8, 7, 255]));
+        assert!(crop(&p, 0, 2, 4, 2).is_err());
+    }
+
+    #[test]
+    fn models_are_drawn_the_right_way_round() {
+        // A flat square facing the viewer. The texture is red on the left and blue on the right, green at the bottom.
+        let skin = Picture { size: [2, 2], rgba: vec![255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255] };
+        let part = Part {
+            points: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]],
+            normals: vec![[0.0, 0.0, -1.0]; 4],
+            uv: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            faces: vec![[0, 1, 2], [0, 2, 3]],
+            colour: [1.0; 3],
+            skin: Some(Arc::new(skin)),
+            cut: false,
+        };
+        let m = Model { parts: vec![part], radius: 1.42, view: (0.0, 0.0) };
+        let p = m.draw((0.0, 0.0), 64);
+        let at = |x: usize, y: usize| &p.rgba[(y * 64 + x) * 4..][..4];
+        assert!(at(16, 16)[0] > 100 && at(16, 16)[2] == 0);
+        assert!(at(48, 16)[2] > 100 && at(48, 16)[0] == 0);
+        assert!(at(32, 48)[1] > 100);
+        assert_eq!(at(0, 0)[3], 0);
+    }
+}

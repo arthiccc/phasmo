@@ -319,7 +319,12 @@ pub fn load(dir: &Path) -> Res<Game> {
     let phrases = phrases(&text);
     let mut items = collect::items(&text);
     // Nothing else needs the lobby, so the app also works without it.
-    items.extend(collect::lobby(&data, &names).unwrap_or_default());
+    let (standing, seen) = collect::lobby(&data, &names).unwrap_or_default();
+    items.extend(standing);
+    // Without pictures the list still works.
+    if let Err(e) = crate::art::attach(&mut items, &seen, &data, &names) {
+        eprintln!("no collection pictures: {e}");
+    }
 
     let scenes = scenes(&data)?;
     let mut maps = Vec::new();

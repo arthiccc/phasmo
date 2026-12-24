@@ -430,6 +430,9 @@ impl App {
     /// Keys that only work while this window has focus.
     fn shortcuts(&mut self, ctx: &egui::Context, g: &Game) {
         let typing = ctx.text_edit_focused();
+        if self.tab == Tab::Collect && ctx.input(|i| i.key_pressed(Key::Escape)) && self.collect.close() {
+            return;
+        }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             // The box lets go of the focus by itself.
             if self.search.is_empty() && !typing {
@@ -1059,7 +1062,7 @@ impl eframe::App for App {
                     Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map]),
                     Tab::Media => self.media.show(ui, &g),
                     Tab::Guide => self.guide.show(ui, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon),
-                    Tab::Collect => self.collect.show(ui, &g.items),
+                    Tab::Collect => self.collect.show(ui, &g.items, &g.data),
                     Tab::Speech => self.speech.show(ui, &g.phrases),
                     Tab::Roll => {
                         if let Some(m) = self.roll.show(ui, &g) {

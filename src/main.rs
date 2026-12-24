@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod art;
 mod collect;
 mod dump;
 mod game;
@@ -51,6 +52,22 @@ fn check(dir: &Path) {
         Err(e) => return eprintln!("failed: {e}"),
     };
     println!("game {}, {} ghosts, {} media, {} items", g.version, g.ghosts.len(), g.media.len(), g.equipment.len());
+    let mut reader = art::Reader::new(&g.data);
+    for (n, set) in collect::SETS.iter().enumerate() {
+        let (mut good, mut bare, mut bad) = (0, 0, Vec::new());
+        for i in g.items.iter().filter(|i| i.set == n) {
+            let result = match &i.art.main {
+                None => { bare += 1; continue }
+                Some(art::Art::Sprite(s)) => reader.sprite(s, 256).map(|_| ()),
+                Some(art::Art::Model(id)) => reader.model(*id).and_then(|m| if m.textured() { Ok(()) } else { Err(format!("no texture, {} corners", m.corners()).into()) }),
+            };
+            match result {
+                Ok(()) => good += 1,
+                Err(e) => bad.push(format!("{}: {e}", i.name)),
+            }
+        }
+        println!("{set}: {good} pictures, {bare} without{}", bad.iter().map(|b| format!("\n  {b}")).collect::<String>());
+    }
     for m in &g.maps {
         println!("{}: level {:?}", m.name, m.level);
         let Some(level) = m.level else { continue };

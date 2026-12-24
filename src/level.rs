@@ -110,17 +110,17 @@ struct Transform {
     rect: bool,
 }
 
-fn rotate(q: [f32; 4], v: V3) -> V3 {
+pub fn rotate(q: [f32; 4], v: V3) -> V3 {
     let [x, y, z, w] = q;
     let c = [y * v[2] - z * v[1] + w * v[0], z * v[0] - x * v[2] + w * v[1], x * v[1] - y * v[0] + w * v[2]];
     [v[0] + 2.0 * (y * c[2] - z * c[1]), v[1] + 2.0 * (z * c[0] - x * c[2]), v[2] + 2.0 * (x * c[1] - y * c[0])]
 }
 
-fn vec3(c: &mut Cursor) -> io::Result<V3> {
+pub fn vec3(c: &mut Cursor) -> io::Result<V3> {
     Ok([c.f32()?, c.f32()?, c.f32()?])
 }
 
-fn ptrs(c: &mut Cursor) -> io::Result<Vec<(i32, i64)>> {
+pub fn ptrs(c: &mut Cursor) -> io::Result<Vec<(i32, i64)>> {
     (0..c.count()?).map(|_| c.ptr()).collect()
 }
 
@@ -906,12 +906,64 @@ fn decode(format: i32, w: usize, h: usize, data: &[u8]) -> Res<Vec<u8>> {
     Ok(pixels.chunks(w).rev().flatten().flatten().copied().collect())
 }
 
-pub fn picture(data: &Path, (file, id): &Sprite) -> Res<Picture> {
-    let mut f = SerializedFile::open(&data.join(file))?;
-    let raw = f.raw(*id)?;
+/// Bytes that a file keeps in its .resS neighbour.
+pub fn stream(data: &Path, path: &str, offset: u64, size: usize) -> Res<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(data.join(path.rsplit('/').next().unwrap_or_default()))?;
+    if offset + size as u64 > f.metadata()?.len() {
+        return Err("the picture file is cut short".into());
+    }
+    f.seek(SeekFrom::Start(offset))?;
+    let mut out = vec![0; size];
+    f.read_exact(&mut out)?;
+    Ok(out)
+}
+
+/// Reads a texture, up to `halve` times at half size when the file has smaller copies.
+pub fn texture(data: &Path, raw: &[u8], halve: u32) -> Res<Picture> {
+    let mut c = Cursor::new(raw);
+    c.string()?;
+    c.i32()?; // flags
+    let (mut w, mut h) = (c.count()?, c.count()?);
+    c.take(8)?;
+    let format = c.i32()?;
+    let copies = c.i32()?;
+    c.take(4)?; // flags
+    c.string()?;
+    c.take(4 + 4 + 40)?; // streaming, image count, sampler settings, colour space
+    let n = c.count()?;
+    c.take(n)?; // platform data
+    c.align();
+    let n = c.count()?;
+    let whole;
+    let mut bytes = if n > 0 {
+        c.take(n)?
+    } else {
+        let (offset, size) = (c.i64()? as u64, c.count()?);
+        whole = stream(data, &c.string()?, offset, size)?;
+        &whole
+    };
+    for _ in 1..copies.min(halve as i32 + 1) {
+        let size = match format {
+            10 => w.div_ceil(4) * h.div_ceil(4) * 8,
+            12 | 25 => w.div_ceil(4) * h.div_ceil(4) * 16,
+            3 => w * h * 3,
+            4 | 5 | 14 => w * h * 4,
+            _ => break,
+        };
+        bytes = bytes.get(size..).ok_or("the picture is cut short")?;
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+    }
+    Ok(Picture { size: [w, h], rgba: decode(format, w, h, bytes)? })
+}
+
+/// Where a sprite sits on its texture: file, texture and x, y, width, height from the bottom left.
+pub fn placed(f: &mut SerializedFile, own: &str, id: i64) -> Res<(Sprite, [f32; 4])> {
+    let raw = f.raw(id)?;
     let mut c = Cursor::new(&raw);
     c.string()?;
-    c.take(16 + 8 + 16 + 4 + 8 + 4 + 4)?; // rect, offset, border, scale, pivot, extrude, polygon flag
+    let rect = [c.f32()?, c.f32()?, c.f32()?, c.f32()?];
+    c.take(8 + 16 + 4 + 8 + 4 + 4)?; // offset, border, scale, pivot, extrude, polygon flag
     c.take(16 + 8)?; // key
     for _ in 0..c.count()? {
         c.string()?; // atlas tags
@@ -920,44 +972,17 @@ pub fn picture(data: &Path, (file, id): &Sprite) -> Res<Picture> {
         return Err("the picture is packed in an atlas".into());
     }
     let (other, texture) = c.ptr()?;
-    if other != 0 {
-        let file = f.externals.get(other as usize - 1).ok_or("bad file number")?.clone();
-        f = SerializedFile::open(&data.join(file))?;
-    }
+    let file = if other == 0 { own } else { f.externals.get(other as usize - 1).ok_or("bad file number")? };
+    Ok(((file.to_owned(), texture), rect))
+}
 
-    let raw = f.raw(texture)?;
-    let mut c = Cursor::new(&raw);
-    c.string()?;
-    c.i32()?; // flags
-    let (w, h) = (c.count()?, c.count()?);
-    c.take(8)?;
-    let format = c.i32()?;
-    c.take(8)?; // mip count, flags
-    c.string()?;
-    c.take(4 + 4 + 40)?; // streaming, image count, sampler settings, colour space
-    let n = c.count()?;
-    c.take(n)?;
-    c.align();
-    let n = c.count()?;
-    if n > 0 {
-        return Ok(Picture { size: [w, h], rgba: decode(format, w, h, c.take(n)?)? });
+pub fn picture(data: &Path, (file, id): &Sprite) -> Res<Picture> {
+    let mut f = SerializedFile::open(&data.join(file))?;
+    let ((other, id), _) = placed(&mut f, file, *id)?;
+    if other != *file {
+        f = SerializedFile::open(&data.join(other))?;
     }
-    let offset = c.i64()? as u64;
-    let size = c.count()?;
-    let path = c.string()?;
-    let name = path.rsplit('/').next().unwrap_or_default();
-    let bytes = {
-        use std::io::{Read, Seek, SeekFrom};
-        let mut f = std::fs::File::open(data.join(name))?;
-        if offset + size as u64 > f.metadata()?.len() {
-            return Err("the picture file is cut short".into());
-        }
-        f.seek(SeekFrom::Start(offset))?;
-        let mut out = vec![0; size];
-        f.read_exact(&mut out)?;
-        out
-    };
-    Ok(Picture { size: [w, h], rgba: decode(format, w, h, &bytes)? })
+    texture(data, &f.raw(id)?, 0)
 }
 
 #[cfg(test)]
