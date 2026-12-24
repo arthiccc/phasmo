@@ -1,9 +1,10 @@
 //! Everything the app shows that is stored as data in the installed game.
-use crate::unity::{Cursor, SerializedFile, MONO_BEHAVIOUR, MONO_SCRIPT, PLAYER_SETTINGS, TEXT_ASSET};
+use crate::unity::{Cursor, SerializedFile, BUILD_SETTINGS, MONO_BEHAVIOUR, MONO_SCRIPT, PLAYER_SETTINGS, TEXT_ASSET};
 use std::collections::HashMap;
 use std::error::Error;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -68,6 +69,20 @@ pub struct Map {
     pub size: i32,
     pub rooms: i32,
     pub floors: i32,
+    /// Only a part of the map is open, picked at random.
+    pub restricted: bool,
+    /// Number of the level file.
+    pub level: Option<usize>,
+}
+
+/// Something that earns money when photographed, filmed or recorded.
+#[derive(Clone, Debug)]
+pub struct Media {
+    pub name: String,
+    /// Bits: 1 photo, 2 video, 4 sound.
+    pub kinds: i32,
+    pub unique: i32,
+    pub duplicate: i32,
 }
 
 #[derive(Clone, Debug)]
@@ -76,6 +91,10 @@ pub struct Game {
     pub ghosts: Vec<Ghost>,
     pub difficulties: Vec<Difficulty>,
     pub maps: Vec<Map>,
+    pub media: Vec<Media>,
+    pub equipment: Vec<String>,
+    pub data: PathBuf,
+    pub scripts: Arc<HashMap<i64, String>>,
 }
 
 /// path id -> class name for every script the game defines.
@@ -94,7 +113,7 @@ pub fn script_names(data: &Path) -> io::Result<HashMap<i64, String>> {
 }
 
 /// Raw bytes of every object whose script is called `class`.
-fn objects(f: &mut SerializedFile, names: &HashMap<i64, String>, class: &str) -> Res<Vec<Vec<u8>>> {
+pub fn objects(f: &mut SerializedFile, names: &HashMap<i64, String>, class: &str) -> Res<Vec<Vec<u8>>> {
     let globals = f.externals.iter().position(|e| e == "globalgamemanagers.assets").map(|i| i as i32 + 1);
     let wanted: Vec<bool> = f.scripts.iter()
         .map(|(file, id)| Some(*file) == globals && names.get(id).is_some_and(|n| n == class)).collect();
@@ -105,15 +124,11 @@ fn objects(f: &mut SerializedFile, names: &HashMap<i64, String>, class: &str) ->
 }
 
 /// Cursor placed after the MonoBehaviour header, on the first game field. Also returns the object name.
-fn fields(raw: &[u8]) -> io::Result<(Cursor<'_>, String)> {
+pub fn fields(raw: &[u8]) -> io::Result<(Cursor<'_>, String)> {
     let mut c = Cursor::new(raw);
     c.take(28)?;
     let name = c.string()?;
     Ok((c, name))
-}
-
-fn f32(c: &mut Cursor) -> io::Result<f32> {
-    Ok(f32::from_bits(c.i32()? as u32))
 }
 
 fn level(id: i32) -> Res<Level> {
@@ -182,35 +197,64 @@ fn difficulty(raw: &[u8], text: &HashMap<String, String>) -> Res<Option<(i32, Di
     c.i32()?; // required level
     let pill = c.i32()?;
     let start_sanity = c.i32()?;
-    let drain = f32(&mut c)?;
+    let drain = c.f32()?;
     c.i32()?; // sprinting
     c.take(8)?; // flashlights, lose items
-    let player_speed = f32(&mut c)?;
+    let player_speed = c.f32()?;
     let evidence = c.count()?;
     c.take(12)?; // changing room, interactions, events
     let hunt_length = level(c.i32()?)?;
     let grace = c.i32()?;
     c.take(8)?; // fingerprint chance and duration
     c.take(12)?; // friendly ghost, kills extend, roaming
-    let ghost_speed = f32(&mut c)?;
+    let ghost_speed = c.f32()?;
     c.i32()?; // ghost type override
     let setup = c.i32()?;
     let d = Difficulty { name, pill, start_sanity, drain, player_speed, evidence, hunt_length, grace, ghost_speed, setup };
     Ok(Some((order, d)))
 }
 
-fn map(raw: &[u8]) -> Res<Option<Map>> {
+fn map(raw: &[u8], scenes: &[String]) -> Res<Option<Map>> {
     let (mut c, _) = fields(raw)?;
     let kind = c.i32()?;
     let size = c.i32()?;
-    c.i32()?; // restricted
+    let restricted = c.i32()? != 0;
     let name = c.string()?;
     c.string()?;
     let rooms = c.i32()?;
     let floors = c.i32()?;
+    c.take(36)?; // three pictures
+    let scene = format!("Assets/{}.unity", c.string()?);
+    let level = scenes.iter().position(|s| *s == scene);
     // 0 is the tutorial, 14 the developers' test level.
-    Ok((kind != 0 && kind != 14).then_some(Map { name, size, rooms, floors }))
+    Ok((kind != 0 && kind != 14).then_some(Map { name, size, rooms, floors, restricted, level }))
 }
+
+fn media(raw: &[u8], text: &HashMap<String, String>) -> Res<Media> {
+    let (mut c, object_name) = fields(raw)?;
+    c.take(12)?; // ids
+    let kinds = c.i32()?;
+    let key = c.string()?;
+    c.string()?;
+    let unique = c.i32()?;
+    let duplicate = c.i32()?;
+    Ok(Media { name: text.get(&key).cloned().unwrap_or(object_name), kinds, unique, duplicate })
+}
+
+/// Paths of all scenes. Scene n is stored in the file `level{n}`.
+fn scenes(data: &Path) -> Res<Vec<String>> {
+    let mut f = SerializedFile::open(&data.join("globalgamemanagers"))?;
+    let id = f.objects.iter().find(|o| o.class_id == BUILD_SETTINGS).map(|o| o.path_id).ok_or("no scene list")?;
+    let raw = f.raw(id)?;
+    let mut c = Cursor::new(&raw);
+    Ok((0..c.count()?).map(|_| c.string()).collect::<io::Result<_>>()?)
+}
+
+/// Text keys of the items players can bring. The table also holds names of removed items.
+const EQUIPMENT: [&str; 20] = [
+    "DOTSProjector", "EMFReader", "GhostWritingBook", "SpiritBox", "Thermometer", "UVLight", "VideoCamera", "Flashlight", "Crucifix", "Firelight",
+    "HeadGear", "Igniter", "Repellent", "MotionSensor", "ParabolicMicrophone", "PhotoCamera", "Salt", "SanityMedication", "SoundRecorder", "Tripod",
+];
 
 /// The version string, such as 0.21.1.0.
 fn version(data: &Path) -> Res<String> {
@@ -239,9 +283,17 @@ pub fn load(dir: &Path) -> Res<Game> {
     }
     ghosts.sort_by(|a, b| a.name.cmp(&b.name));
 
+    let mut found = Vec::new();
+    for raw in objects(&mut res, &names, "MediaValues")? {
+        found.push(media(&raw, &text)?);
+    }
+    found.sort_by(|a, b| b.unique.cmp(&a.unique).then(a.name.cmp(&b.name)));
+    let equipment = EQUIPMENT.iter().filter_map(|k| text.get(&format!("Equipment_{k}")).cloned()).collect();
+
+    let scenes = scenes(&data)?;
     let mut maps = Vec::new();
     for raw in objects(&mut res, &names, "Map")? {
-        maps.extend(map(&raw)?);
+        maps.extend(map(&raw, &scenes)?);
     }
     maps.sort_by(|a, b| a.name.cmp(&b.name));
 
@@ -257,7 +309,7 @@ pub fn load(dir: &Path) -> Res<Game> {
     if ghosts.is_empty() || maps.is_empty() || difficulties.is_empty() {
         return Err("the game files were readable but ghost, map or difficulty data is missing".into());
     }
-    Ok(Game { version: version(&data)?, ghosts, difficulties, maps })
+    Ok(Game { version: version(&data)?, ghosts, difficulties, maps, media: found, equipment, data, scripts: Arc::new(names) })
 }
 
 

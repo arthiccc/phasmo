@@ -1,4 +1,5 @@
 //! Minimal reader for Unity serialized files (format 22+, little endian data).
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -7,6 +8,9 @@ pub const MONO_BEHAVIOUR: i32 = 114;
 pub const TEXT_ASSET: i32 = 49;
 pub const PLAYER_SETTINGS: i32 = 129;
 pub const MONO_SCRIPT: i32 = 115;
+pub const BUILD_SETTINGS: i32 = 141;
+pub const BOX_COLLIDER: i32 = 65;
+pub const RECT_TRANSFORM: i32 = 224;
 
 pub struct Object {
     pub path_id: i64,
@@ -19,6 +23,7 @@ pub struct Object {
 
 pub struct SerializedFile {
     file: File,
+    index: HashMap<i64, usize>,
     pub objects: Vec<Object>,
     /// File names referenced by file id 1, 2, 3...
     pub externals: Vec<String>,
@@ -56,6 +61,13 @@ impl<'a> Cursor<'a> {
     }
     pub fn i64(&mut self) -> io::Result<i64> {
         Ok(i64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+    pub fn f32(&mut self) -> io::Result<f32> {
+        Ok(f32::from_bits(self.i32()? as u32))
+    }
+    /// An object reference: file id and path id.
+    pub fn ptr(&mut self) -> io::Result<(i32, i64)> {
+        Ok((self.i32()?, self.i64()?))
     }
     pub fn count(&mut self) -> io::Result<usize> {
         usize::try_from(self.i32()?).map_err(|_| bad("negative count"))
@@ -159,7 +171,18 @@ impl SerializedFile {
             c.take(20)?;
             externals.push(c.cstr()?);
         }
-        Ok(Self { file, objects, externals, scripts })
+        let index = objects.iter().enumerate().map(|(i, o)| (o.path_id, i)).collect();
+        Ok(Self { file, index, objects, externals, scripts })
+    }
+
+    pub fn find(&self, path_id: i64) -> Option<&Object> {
+        self.index.get(&path_id).map(|i| &self.objects[*i])
+    }
+
+    /// Raw bytes of one object.
+    pub fn raw(&mut self, path_id: i64) -> io::Result<Vec<u8>> {
+        let (offset, size) = self.find(path_id).map(|o| (o.offset, o.size as usize)).ok_or_else(|| bad("missing object"))?;
+        self.read(offset, size)
     }
 
     pub fn read(&mut self, offset: u64, size: usize) -> io::Result<Vec<u8>> {

@@ -3,7 +3,10 @@
 mod app;
 mod dump;
 mod game;
+mod level;
 mod rules;
+mod sound;
+mod tabs;
 mod unity;
 
 use std::path::Path;
@@ -11,6 +14,10 @@ use std::path::Path;
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [cmd, dir] = &args[..] {
+        if cmd == "check" {
+            check(Path::new(dir));
+            return Ok(());
+        }
         if cmd == "dump" {
             if let Err(e) = dump::run(Path::new(dir)) {
                 eprintln!("failed: {e}");
@@ -24,4 +31,36 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("phasmo", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+}
+
+/// Tries every map and prints what it found, to see what a game update broke.
+fn check(dir: &Path) {
+    let g = match game::load(dir) {
+        Ok(g) => g,
+        Err(e) => return eprintln!("failed: {e}"),
+    };
+    println!("game {}, {} ghosts, {} media, {} items", g.version, g.ghosts.len(), g.media.len(), g.equipment.len());
+    for m in &g.maps {
+        println!("{}: level {:?}", m.name, m.level);
+        let Some(level) = m.level else { continue };
+        match level::load(&g.data, level, &g.scripts) {
+            Err(e) => println!("  failed: {e}"),
+            Ok(views) => {
+                for v in views {
+                    for f in v.floors {
+                        let picture = match level::picture(&g.data, &f.sprite) {
+                            Ok(p) => format!("{:?}", p.size),
+                            Err(e) => format!("no picture: {e}"),
+                        };
+                        println!("  {} floor {}: {} markers, {picture}", v.name, f.number, f.markers.len());
+                        if std::env::var_os("PHASMO_MARKERS").is_some() {
+                            for m in f.markers {
+                                println!("    {:?} {:.3} {:.3} {}", m.kind, m.at[0], m.at[1], m.label);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

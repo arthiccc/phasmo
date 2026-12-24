@@ -1,5 +1,7 @@
 use crate::game::{self, Evidence, Game};
 use crate::rules::{self, Mark};
+use crate::sound::Sound;
+use crate::tabs::{MapTab, MediaTab, RollTab};
 use eframe::egui::{self, Color32, RichText, Ui};
 use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -24,19 +26,31 @@ enum State {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
+    Start,
     Smudge,
     Hunt,
+    CursedHunt,
     Cooldown,
     Tap,
     Reset,
 }
 
-const KEYS: [(Action, Code, &str); 5] = [
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Ghosts,
+    Map,
+    Media,
+    Roll,
+}
+
+const KEYS: [(Action, Code, &str); 7] = [
+    (Action::Start, Code::F5, "F5"),
     (Action::Smudge, Code::F6, "F6"),
     (Action::Hunt, Code::F7, "F7"),
     (Action::Cooldown, Code::F8, "F8"),
     (Action::Tap, Code::F9, "F9"),
     (Action::Reset, Code::F10, "F10"),
+    (Action::CursedHunt, Code::F11, "F11"),
 ];
 
 fn key(action: Action) -> &'static str {
@@ -56,13 +70,29 @@ pub struct App {
     marks: [Mark; 7],
     hunt_sanity: Option<i32>,
     selected: Option<i32>,
+    /// Ghosts the user ruled out by hand.
+    excluded: Vec<i32>,
+    ghost_name: String,
+    alone: bool,
+    start: Option<Instant>,
     smudge: Option<Instant>,
     hunt: Option<Instant>,
     cooldown: Option<Instant>,
     taps: Vec<Instant>,
     /// Steps per minute of a 1.7 m/s ghost, measured by the user.
     step_base: Option<f32>,
+    /// Speed of the played footsteps, in m/s.
+    play_speed: f32,
+    playing: bool,
     compact: bool,
+    tab: Tab,
+    map_tab: MapTab,
+    media: MediaTab,
+    roll: RollTab,
+    sound: Sound,
+    muted: bool,
+    /// When the sounds were last checked against the timers.
+    checked: Instant,
 }
 
 fn start_load(dir: &str, ctx: &egui::Context) -> State {
@@ -102,12 +132,25 @@ impl App {
             marks: Default::default(),
             hunt_sanity: None,
             selected: None,
+            excluded: Vec::new(),
+            ghost_name: String::new(),
+            alone: false,
+            start: None,
             smudge: None,
             hunt: None,
             cooldown: None,
             taps: Vec::new(),
             step_base: get("step_base").and_then(|s| s.parse().ok()),
+            play_speed: rules::BASE_SPEED,
+            playing: false,
             compact: false,
+            tab: Tab::Ghosts,
+            map_tab: MapTab::default(),
+            media: MediaTab::default(),
+            roll: RollTab::default(),
+            sound: Sound::new(),
+            muted: get("muted").is_some_and(|s| s == "true"),
+            checked: Instant::now(),
         }
     }
 
@@ -115,7 +158,9 @@ impl App {
         let now = Instant::now();
         match action {
             Action::Smudge => self.smudge = Some(now),
-            Action::Hunt => {
+            Action::Start => self.start = Some(now),
+            Action::Hunt | Action::CursedHunt => {
+                self.cursed = action == Action::CursedHunt;
                 self.hunt = Some(now);
                 self.cooldown = None;
             }
@@ -136,6 +181,11 @@ impl App {
                 self.marks = Default::default();
                 self.hunt_sanity = None;
                 self.selected = None;
+                self.excluded.clear();
+                self.ghost_name.clear();
+                self.alone = false;
+                self.start = None;
+                self.media.clear();
                 (self.smudge, self.hunt, self.cooldown) = (None, None, None);
                 self.taps.clear();
                 (self.blood_moon, self.cursed) = (false, false);
@@ -171,50 +221,87 @@ impl App {
         (n >= 4).then(|| 60.0 * (n - 1) as f32 / (self.taps[n - 1] - self.taps[0]).as_secs_f32())
     }
 
-    fn timer_row(&self, ui: &mut Ui, label: &str, started: Option<Instant>, steps: &[(f32, &str)]) {
-        ui.horizontal(|ui| {
-            ui.add_sized([70.0, 24.0], egui::Label::new(label));
-            let Some(t) = started.map(|t| t.elapsed().as_secs_f32()) else {
-                ui.label(RichText::new("--").monospace().size(20.0).weak());
-                return;
-            };
-            // Count down to the next step, then up once all have passed.
-            match steps.iter().find(|s| t < s.0) {
-                Some((end, what)) => {
-                    ui.label(RichText::new(format!("{:5.1}", end - t)).monospace().size(20.0).color(AMBER));
-                    ui.label(*what);
-                }
-                None => {
-                    ui.label(RichText::new(format!("{t:5.0}")).monospace().size(20.0).color(GREEN));
-                    ui.label("since start, all passed");
-                }
-            }
+    /// Every timer with its steps: seconds since the start, and what they mean.
+    fn timer_steps(&self, g: &Game) -> [(&'static str, Option<Instant>, Vec<(f32, &'static str)>); 4] {
+        let d = &g.difficulties[self.difficulty];
+        let length = rules::hunt_length(g.maps[self.map].size, d.hunt_length) + if self.cursed { rules::CURSED_EXTRA } else { 0.0 };
+        let grace = if self.cursed { 0.0 } else { d.grace as f32 };
+        let mut hunt = vec![(grace, "grace period"), (grace + length, "until the hunt ends")];
+        hunt.retain(|s| s.0 > 0.0);
+        let mut setup = vec![(d.setup as f32, "of setup left")];
+        setup.retain(|s| s.0 > 0.0);
+        [
+            ("Setup", self.start, setup),
+            ("Smudge", self.smudge, vec![(60.0, "until a Demon can hunt"), (90.0, "until others can hunt"), (180.0, "until a Spirit can hunt")]),
+            ("Hunt", self.hunt, hunt),
+            ("Cooldown", self.cooldown, vec![(20.0, "until a Demon can hunt"), (25.0, "until others can hunt")]),
+        ]
+    }
+
+    /// Beeps when a timer passed one of its steps since the last call.
+    fn alerts(&mut self, g: &Game) {
+        let now = Instant::now();
+        let passed = self.timer_steps(g).iter().any(|(_, started, steps)| {
+            started.is_some_and(|t| steps.iter().any(|s| {
+                let at = t + Duration::from_secs_f32(s.0);
+                self.checked < at && at <= now
+            }))
         });
+        self.checked = now;
+        if passed && !self.muted {
+            self.sound.alert();
+        }
     }
 
     fn timers(&mut self, ui: &mut Ui, g: &Game) {
-        let d = &g.difficulties[self.difficulty];
-        let map = &g.maps[self.map];
         ui.horizontal_wrapped(|ui| {
-            for (a, name) in [(Action::Smudge, "Smudged"), (Action::Hunt, "Hunt start"), (Action::Cooldown, "Hunt end")] {
+            for (a, name) in [
+                (Action::Start, "Setup start"), (Action::Smudge, "Smudged"), (Action::Hunt, "Hunt start"),
+                (Action::CursedHunt, "Cursed hunt"), (Action::Cooldown, "Hunt end"),
+            ] {
                 if ui.button(format!("{name} ({})", key(a))).clicked() {
                     self.act(a);
                 }
             }
         });
-        self.timer_row(ui, "Smudge", self.smudge, &[(60.0, "until a Demon can hunt"), (90.0, "until others can hunt"), (180.0, "until a Spirit can hunt")]);
-        let length = rules::hunt_length(map.size, d.hunt_length) + if self.cursed { rules::CURSED_EXTRA } else { 0.0 };
-        let grace = if self.cursed { 0.0 } else { d.grace as f32 };
-        self.timer_row(ui, "Hunt", self.hunt, &[(grace, "grace period"), (grace + length, "until the hunt ends")]);
-        self.timer_row(ui, "Cooldown", self.cooldown, &[(20.0, "until a Demon can hunt"), (25.0, "until others can hunt")]);
-        ui.checkbox(&mut self.cursed, "Cursed hunt (+20 s, no grace)");
-        ui.weak(format!("{length:.0} s hunt on {} map, {} s grace", ["a small", "a medium", "a large"][map.size.clamp(0, 2) as usize], grace));
+        for (label, started, steps) in self.timer_steps(g) {
+            ui.horizontal(|ui| {
+                ui.add_sized([70.0, 24.0], egui::Label::new(label));
+                let Some(t) = started.map(|t| t.elapsed().as_secs_f32()) else {
+                    ui.label(RichText::new("--").monospace().size(20.0).weak());
+                    return;
+                };
+                // Count down to the next step, then up once all have passed.
+                match steps.iter().find(|s| t < s.0) {
+                    Some((end, what)) => {
+                        ui.label(RichText::new(format!("{:5.1}", end - t)).monospace().size(20.0).color(AMBER));
+                        ui.label(*what);
+                    }
+                    None => {
+                        ui.label(RichText::new(format!("{t:5.0}")).monospace().size(20.0).color(GREEN));
+                        ui.label("since start, all passed");
+                    }
+                }
+            });
+        }
+        let d = &g.difficulties[self.difficulty];
+        let size = g.maps[self.map].size;
+        ui.weak(format!("{:.0} s hunt on {} map, {} s grace. Cursed hunts last {:.0} s longer and have no grace.",
+            rules::hunt_length(size, d.hunt_length), ["a small", "a medium", "a large"][size.clamp(0, 2) as usize], d.grace, rules::CURSED_EXTRA));
+        ui.checkbox(&mut self.muted, "Mute the timer beeps");
     }
 
-    fn evidence(&mut self, ui: &mut Ui) {
+    fn evidence(&mut self, ui: &mut Ui, g: &Game) {
         for e in Evidence::ALL {
-            let mark = &mut self.marks[e as usize - 1];
-            ui.horizontal(|ui| {
+            let i = e as usize - 1;
+            // Whether any ghost that is still possible could show this too.
+            let open = self.marks[i] != Mark::Unknown || {
+                let mut marks = self.marks;
+                marks[i] = Mark::Found;
+                !self.fitting(g, &marks).is_empty()
+            };
+            let mark = &mut self.marks[i];
+            ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| {
                 if ui.selectable_label(*mark == Mark::Found, RichText::new("found").color(GREEN)).clicked() {
                     *mark = if *mark == Mark::Found { Mark::Unknown } else { Mark::Found };
                 }
@@ -227,14 +314,18 @@ impl App {
                     Mark::RuledOut => name.weak().strikethrough(),
                     Mark::Unknown => name,
                 });
-            });
+            }));
         }
     }
 
     fn remaining<'a>(&self, g: &'a Game) -> Vec<&'a game::Ghost> {
+        self.fitting(g, &self.marks)
+    }
+
+    fn fitting<'a>(&self, g: &'a Game, marks: &[Mark; 7]) -> Vec<&'a game::Ghost> {
         let shown = g.difficulties[self.difficulty].evidence;
         g.ghosts.iter()
-            .filter(|x| rules::possible(x, &self.marks, shown))
+            .filter(|x| !self.excluded.contains(&x.id) && rules::possible(x, marks, shown))
             .filter(|x| {
                 let h = rules::hunt(x.id);
                 self.hunt_sanity.is_none_or(|s| h.unsure || s <= h.max)
@@ -260,8 +351,17 @@ impl App {
                 self.step_base = Some(b / factor);
             }
         }
-        if self.step_base.is_none() {
-            ui.weak("Not calibrated yet, so it cannot show m/s.");
+        let Some(base) = self.step_base else {
+            ui.weak("Not calibrated yet, so it cannot show m/s or play steps.");
+            return;
+        };
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            changed |= ui.toggle_value(&mut self.playing, "Play steps at").changed();
+            changed |= ui.add(egui::Slider::new(&mut self.play_speed, 0.4..=3.0).step_by(0.05).suffix(" m/s")).changed();
+        });
+        if changed {
+            self.sound.steps(self.playing.then_some(base * self.play_speed / rules::BASE_SPEED));
         }
     }
 
@@ -285,9 +385,13 @@ impl App {
             ui.weak(format!("{} rooms, {} floors", m.rooms, m.floors));
         }
         ui.checkbox(&mut self.blood_moon, "Blood Moon (ghosts 15% faster)");
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.ghost_name).hint_text("ghost name").desired_width(120.0));
+            ui.checkbox(&mut self.alone, "answers alone");
+        });
         ui.separator();
         ui.strong("Evidence");
-        self.evidence(ui);
+        self.evidence(ui, g);
         ui.separator();
         ui.strong("Hunt sanity");
         let mut on = self.hunt_sanity.is_some();
@@ -314,6 +418,18 @@ impl App {
         let left = self.remaining(g);
         let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
         ui.heading(format!("{} of {} ghosts possible", left.len(), g.ghosts.len()));
+        if !self.excluded.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Ruled out by you, click to bring back:");
+                let mut back = None;
+                for x in g.ghosts.iter().filter(|x| self.excluded.contains(&x.id)) {
+                    if ui.small_button(&x.name).clicked() {
+                        back = Some(x.id);
+                    }
+                }
+                self.excluded.retain(|id| Some(*id) != back);
+            });
+        }
         if left.is_empty() {
             ui.colored_label(AMBER, "Nothing fits. Check the evidence and the difficulty.");
         }
@@ -325,6 +441,9 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     if ui.selectable_label(open, RichText::new(&x.name).strong().size(16.0)).clicked() {
                         self.selected = if open { None } else { Some(x.id) };
+                    }
+                    if ui.small_button("rule out").clicked() {
+                        self.excluded.push(x.id);
                     }
                     let kept = rules::guaranteed(x.id);
                     for e in x.evidence {
@@ -377,7 +496,7 @@ impl App {
     }
 
     fn compact_view(&mut self, ui: &mut Ui, g: &Game) {
-        self.evidence(ui);
+        self.evidence(ui, g);
         ui.separator();
         self.timers(ui, g);
         ui.separator();
@@ -422,6 +541,7 @@ impl eframe::App for App {
         storage.set_string("dir", self.dir.clone());
         storage.set_string("difficulty", self.difficulty.to_string());
         storage.set_string("map", self.map.to_string());
+        storage.set_string("muted", self.muted.to_string());
         if let Some(b) = self.step_base {
             storage.set_string("step_base", b.to_string());
         }
@@ -429,7 +549,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.poll();
-        if self.smudge.or(self.hunt).or(self.cooldown).is_some() {
+        if self.smudge.or(self.hunt).or(self.cooldown).or(self.start).is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         egui::Panel::top("top").show(ui, |ui| self.top(ui));
@@ -456,6 +576,7 @@ impl eframe::App for App {
         }
         // Taken out so the views can borrow the game while changing the app.
         let State::Ready(g) = std::mem::replace(&mut self.state, State::Failed(String::new())) else { return };
+        self.alerts(&g);
         if self.compact {
             egui::CentralPanel::default().show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.compact_view(ui, &g));
@@ -465,7 +586,25 @@ impl eframe::App for App {
                 egui::ScrollArea::vertical().show(ui, |ui| self.side(ui, &g));
             });
             egui::CentralPanel::default().show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.list(ui, &g));
+                ui.horizontal(|ui| {
+                    for (tab, name) in [(Tab::Ghosts, "Ghosts"), (Tab::Map, "Map"), (Tab::Media, "Media money"), (Tab::Roll, "Random")] {
+                        ui.selectable_value(&mut self.tab, tab, RichText::new(name).size(15.0));
+                    }
+                });
+                ui.separator();
+                match self.tab {
+                    Tab::Ghosts => {
+                        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.list(ui, &g));
+                    }
+                    Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map]),
+                    Tab::Media => self.media.show(ui, &g),
+                    Tab::Roll => {
+                        if let Some(m) = self.roll.show(ui, &g) {
+                            self.map = m;
+                            self.tab = Tab::Map;
+                        }
+                    }
+                }
             });
         }
         self.state = State::Ready(g);
