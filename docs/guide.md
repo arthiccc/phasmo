@@ -142,7 +142,7 @@ Ghost events and abilities take more on top, so treat these as the best case.
 **In the room**
 
 - Large map: players 1 and 4 split up to find the room, one with EMF, one with UV. Players 2 and 3 wait at the entrance with the heavy stuff.
-- Player 2 places the first D.O.T.S, player 4 the second one on the orange spot of the map. In most bedrooms one tier 3 projector catches over 9 of 10 walks. The second one is for big or split rooms.
+- Player 2 places the first D.O.T.S, player 4 the second one on the orange spot of the map. In most bedrooms one tier 3 projector catches about 9 of 10 walks. The second one is for big or split rooms.
 - Player 3 puts down the crucifix, then only holds incense.
 - Players 2 and 4 go to the truck. Two people at 100% keep the average at 50% or more.
 
@@ -180,9 +180,14 @@ Open the Map tab and pick D.O.T.S, Camera, Book or Crucifix next to "Best spot f
 
 **D.O.T.S**
 
-- Tier 1: 7.5 m far, but only 60 degrees wide.
-- Tier 2: a ball of 2.4 m. Very good in small rooms, weak in big ones.
-- Tier 3: 7 m far, 108 degrees wide, on a wall. The orange spot is for a second one.
+- Tier 1: 7.5 m far, but only 60 degrees wide. It goes on the floor or on furniture, not on a wall.
+- Tier 2: a ball of 2.4 m. Very good in small rooms, weak in big ones. On the floor it covers all sides, on a wall only half.
+- Tier 3: 7 m far and 108 degrees wide, and the light swings 45 degrees to both sides. One swing takes 5 seconds, with half a second of rest at each end.
+- Tier 2 and 3 can go on floors, walls and doors.
+- Tier 3 on a wall swings left and right, so in time it covers everything in front of it.
+- Tier 3 on the floor swings across its long side. It covers a big bow tie shape to its left and right, and is weak at both ends. The game lays its long side the way you face, so stand along the line on the map when you place it.
+- The wall is a little better in most rooms, because low furniture hides the ghost from the floor light. The map shows both numbers.
+- Blue is the best spot for the room, orange a second one that adds the most, green one spot that catches two rooms at least half of the time each. Keep the doors open for green.
 - In a room with several parts, start with the part that says "Best part of this room".
 
 **Camera and tripod**
@@ -203,7 +208,9 @@ Open the Map tab and pick D.O.T.S, Camera, Book or Crucifix next to "Best spot f
 
 - The movement rules, ranges and angles are read from the game's code and files, walls and furniture from the level.
 - The percentages come from 160 simulated walks per room. They count walks to random points, not the ones to a player.
-- Doors count as closed for the view. Long trips are not simulated. How often it goes back to its room is my guess.
+- Doors count as open. A closed door blocks D.O.T.S. Furniture is counted as boxes, so real views can be a bit better.
+- Wall spots are only on parts that are solid in the level files, so not on windows.
+- Long trips are not simulated. How often it goes back to its room is my guess.
 
 ## Ghosts that change with team size
 

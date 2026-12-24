@@ -60,9 +60,14 @@ fn check(dir: &Path) {
                         if std::env::var_os("PHASMO_MARKERS").is_some() {
                             for r in &f.rooms {
                                 let show = |p: &[place::Pick]| p.iter().map(|p| format!("{:.0}%", p.share * 100.0)).collect::<Vec<_>>().join("+");
-                                println!("    room {}: dots {} | {} | {}, camera {}, book {}, crucifix {}", r.label, show(&r.picks.dots[0]), show(&r.picks.dots[1]), show(&r.picks.dots[2]), show(&r.picks.camera), show(&r.picks.book), show(&r.picks.crucifix[0]));
+                                println!("    room {}: dots {} | {} | {} (floor {}), camera {}, book {}, crucifix {}", r.label, show(&r.picks.dots[0]), show(&r.picks.dots[1]), show(&r.picks.dots[2]), show(&r.picks.dots_floor), show(&r.picks.camera), show(&r.picks.book), show(&r.picks.crucifix[0]));
                             }
-                            for m in f.markers {
+                            let name = |n: usize| f.rooms.iter().find(|r| r.whole == n).map_or("?", |r| &r.label);
+                            for p in &f.pairs {
+                                let [a, b] = p.rooms;
+                                println!("    both {:?}: {} {:.0}% + {} {:.0}% at {:.1?}", p.tool, name(a.0), a.1 * 100.0, name(b.0), b.1 * 100.0, p.pick.at);
+                            }
+                            for m in &f.markers {
                                 println!("    {:?} {:.3} {:.3} {}", m.kind, m.at[0], m.at[1], m.label);
                             }
                         }

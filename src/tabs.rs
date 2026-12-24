@@ -1,8 +1,8 @@
 //! The map, media and random pick pages.
 use crate::game::{Difficulty, Game, Map};
 use crate::rules;
-use crate::level::{self, Kind, Picture, Room, Sprite, View};
-use crate::place::{self, Pick};
+use crate::level::{self, Floor, Kind, Picture, Room, Sprite, View};
+use crate::place::{self, Pick, Shared, Tool};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
@@ -87,8 +87,36 @@ const REACH: [(&str, [(f32, f32); 3]); 10] = [
     ("Ghost hears you in a hunt", [(7.5, 180.0); 3]),
 ];
 
-fn picks(room: &Room, help: Help, tier: usize) -> &[Pick] {
-    match help {
+/// What is being placed. `flat` is for a tier 3 projector on the floor instead of a wall.
+#[derive(Clone, Copy)]
+struct Want {
+    help: Help,
+    tier: usize,
+    flat: bool,
+}
+
+impl Want {
+    fn tool(self) -> Option<Tool> {
+        match self.help {
+            Help::Dots if self.tier == 2 && self.flat => Some(Tool::DotsFloor),
+            Help::Dots => Some(Tool::Dots(self.tier)),
+            Help::Camera => Some(Tool::Camera),
+            Help::Crucifix => Some(Tool::Crucifix(self.tier)),
+            _ => None,
+        }
+    }
+}
+
+/// The best spot that serves this room and another one.
+fn both<'a>(room: &Room, pairs: &'a [Shared], want: Want) -> Option<&'a Shared> {
+    let sum = |p: &Shared| p.rooms[0].1 + p.rooms[1].1;
+    pairs.iter().filter(|p| Some(p.tool) == want.tool() && p.rooms.iter().any(|r| r.0 == room.whole)).max_by(|a, b| sum(a).total_cmp(&sum(b)))
+}
+
+fn picks(room: &Room, want: Want) -> &[Pick] {
+    let tier = want.tier;
+    match want.help {
+        Help::Dots if tier == 2 && want.flat => &room.picks.dots_floor,
         Help::Dots => &room.picks.dots[tier],
         Help::Camera => &room.picks.camera,
         Help::Book => &room.picks.book,
@@ -98,35 +126,45 @@ fn picks(room: &Room, help: Help, tier: usize) -> &[Pick] {
 }
 
 /// One line on how to place it, for the room under the mouse.
-fn advice(room: &Room, all: &[Room], help: Help, tier: usize) -> String {
-    let p = picks(room, help, tier);
+fn advice(room: &Room, floor: &Floor, want: Want) -> String {
+    let (all, tier) = (&floor.rooms, want.tier);
+    let p = picks(room, want);
     let Some(first) = p.first() else { return format!("{}: no good spot found in this part", room.label) };
     let share = format!("{:.0}%", first.share * 100.0);
-    let how = match (help, tier) {
-        (Help::Dots, 0) => format!("D.O.T.S 1 next to the wall, facing the arrow, catches {share} of its D.O.T.S walks."),
+    let how = match (want.help, tier) {
+        (Help::Dots, 0) => format!("D.O.T.S 1 on the floor by the wall, facing the arrow, catches {share} of its D.O.T.S walks."),
         (Help::Dots, 1) => format!("D.O.T.S 2 on the floor catches {share} of its D.O.T.S walks."),
-        (Help::Dots, _) => match p.get(1) {
-            Some(two) => format!("D.O.T.S 3 on the wall catches {share} of its D.O.T.S walks. With a second one: {:.0}%.", two.share * 100.0),
-            None => format!("D.O.T.S 3 on the wall catches {share} of its D.O.T.S walks. A second one adds little."),
-        },
+        (Help::Dots, _) => {
+            let place = if want.flat { "flat on the floor, long side along the line," } else { "on the wall at chest height" };
+            let two = p.get(1).map_or(String::new(), |two| format!(" With a second one: {:.0}%.", two.share * 100.0));
+            let other = picks(room, Want { flat: !want.flat, ..want }).first().map_or(String::new(), |o| format!(" On the {}: {:.0}%.", if want.flat { "wall" } else { "floor" }, o.share * 100.0));
+            format!("D.O.T.S 3 {place} catches {share} of its D.O.T.S walks.{two}{other}")
+        }
         (Help::Camera, _) => format!("tripod here, facing the arrow, sees {share} of its D.O.T.S walks."),
         (Help::Book, _) => format!("the ghost stands close enough to touch the book {share} of the time."),
         _ => format!("tier {} covers it {share} of the time. Stand here with the Spirit Box too, it has the same range.", tier + 1),
     };
     // One game room can be several real ones. Say so when another part is the better place.
     let better = all.iter().filter(|r| r.whole == room.whole && r.part != room.part)
-        .filter_map(|r| picks(r, help, tier).first().map(|p| (p.share, &r.label))).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|b| b.0 > first.share + 0.03);
+        .filter_map(|r| picks(r, want).first().map(|p| (p.share, &r.label))).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|b| b.0 > first.share + 0.03);
     let more = match better {
         Some((s, label)) => format!(" Better: {label}, {:.0}%.", s * 100.0),
         None if room.part.1 > 1 => " Best part of this room.".into(),
         None => String::new(),
     };
-    format!("{}: {how}{more}", room.label)
+    let name = |n: usize| all.iter().find(|r| r.whole == n).map_or("?", |r| &r.label);
+    let pair = both(room, &floor.pairs, want).map_or(String::new(), |p| {
+        let [a, b] = p.rooms;
+        format!("\nGreen spot, two rooms with one: {} {:.0}% and {} {:.0}%{}.", name(a.0), a.1 * 100.0, name(b.0), b.1 * 100.0, if want.help == Help::Crucifix { "" } else { ", with the doors open" })
+    });
+    format!("{}: {how}{more}{pair}", room.label)
 }
 
 pub struct MapTab {
     help: Help,
     tier: usize,
+    /// Tier 3 D.O.T.S on the floor instead of a wall.
+    flat: bool,
     /// Direction of the shape at the mouse.
     turn: f32,
     level: Option<(usize, Slot<Vec<View>>)>,
@@ -143,7 +181,7 @@ pub struct MapTab {
 impl Default for MapTab {
     fn default() -> Self {
         let shown = Kind::ALL.map(|k| !matches!(k, Kind::Water | Kind::Switch));
-        Self { help: Help::Off, tier: 2, turn: 0.0, level: None, pictures: HashMap::new(), textures: HashMap::new(), view: 0, floor: 0, floors: 1, shown, zoom: 1.0, shift: Vec2::ZERO }
+        Self { help: Help::Off, tier: 2, flat: false, turn: 0.0, level: None, pictures: HashMap::new(), textures: HashMap::new(), view: 0, floor: 0, floors: 1, shown, zoom: 1.0, shift: Vec2::ZERO }
     }
 }
 
@@ -253,12 +291,18 @@ impl MapTab {
                 for i in 0..3 {
                     ui.selectable_value(&mut self.tier, i, (i + 1).to_string());
                 }
+                if self.help == Help::Dots && self.tier == 2 {
+                    ui.separator();
+                    ui.selectable_value(&mut self.flat, false, "on a wall");
+                    ui.selectable_value(&mut self.flat, true, "on the floor");
+                }
             }
         });
         // Filled in below, once the mouse position on the map is known.
         let note_at = ui.cursor().min;
         if self.help != Help::Off {
-            ui.label("");
+            // Always two lines, so the map does not jump.
+            ui.label("\n");
         }
 
         let (data, key) = (g.data.clone(), floor.sprite.clone());
@@ -358,38 +402,61 @@ impl MapTab {
             }
         } else if self.help != Help::Off {
             let spot = |p: place::P| place(floor.on_picture(p));
-            // The room whose name is closest to the mouse.
-            let chosen = touch.hover_pos().and_then(|m| floor.rooms.iter().min_by(|a, b| spot(a.centre).distance(m).total_cmp(&spot(b.centre).distance(m))));
+            let want = Want { help: self.help, tier: self.tier, flat: self.flat };
+            let lying = want.tool() == Some(Tool::DotsFloor);
+            // Fills what a device covers and draws the device itself.
+            let draw = |p: &Pick, c: Color32, here: bool| {
+                let at = spot(p.at);
+                if here {
+                    let shape: Vec<Pos2> = p.shape.iter().map(|q| spot(*q)).collect();
+                    if p.dir.is_none() || lying {
+                        // Around a point in the middle, the fan has to start there.
+                        let mut all = vec![at];
+                        all.extend(&shape);
+                        all.extend(shape.first());
+                        fill(&all, c);
+                    } else {
+                        fill(&shape, c);
+                    }
+                }
+                if let Some(d) = p.dir {
+                    let tip = spot([p.at[0] + d[0], p.at[1] + d[1]]);
+                    let way = (tip - at).normalized() * 16.0;
+                    if lying {
+                        paint.line_segment([at - way, at + way], Stroke::new(4.0, c));
+                    } else {
+                        paint.arrow(at, way, Stroke::new(2.0, c));
+                    }
+                }
+                paint.rect(Rect::from_center_size(at, Vec2::splat(9.0)), 2.0, c, Stroke::new(1.0, Color32::BLACK), egui::StrokeKind::Outside);
+                at
+            };
+            // The room under the mouse, or else the one whose name is closest.
+            let under = |r: &Room, m: Pos2| r.outline.iter().any(|b| {
+                let c = b.map(&spot);
+                let side = |k: usize| (c[(k + 1) % 4] - c[k]).rot90().dot(m - c[k]) > 0.0;
+                (1..4).all(|k| side(k) == side(0))
+            });
+            let chosen = touch.hover_pos().and_then(|m| floor.rooms.iter().find(|r| under(r, m))
+                .or_else(|| floor.rooms.iter().min_by(|a, b| spot(a.centre).distance(m).total_cmp(&spot(b.centre).distance(m)))));
             line = match chosen {
-                Some(room) => advice(room, &floor.rooms, self.help, self.tier),
+                Some(room) => advice(room, floor, want),
                 None => "Point at a room to see what the spot covers.".into(),
             };
             for room in &floor.rooms {
                 let here = chosen.is_some_and(|c| std::ptr::eq(c, room));
-                for (n, p) in picks(room, self.help, self.tier).iter().enumerate() {
+                for (n, p) in picks(room, want).iter().enumerate().take(if here { 2 } else { 1 }) {
                     let c = if n == 0 { blue } else { Color32::from_rgb(250, 170, 90) };
-                    let at = spot(p.at);
-                    if here {
-                        let shape: Vec<Pos2> = p.shape.iter().map(|q| spot(*q)).collect();
-                        if p.dir.is_none() {
-                            // Around a point in the middle, the fan has to start there.
-                            let mut all = vec![at];
-                            all.extend(&shape);
-                            all.extend(shape.first());
-                            fill(&all, c);
-                        } else {
-                            fill(&shape, c);
-                        }
-                    }
-                    if let Some(d) = p.dir {
-                        let tip = spot([p.at[0] + d[0], p.at[1] + d[1]]);
-                        paint.arrow(at, (tip - at).normalized() * 16.0, Stroke::new(2.0, c));
-                    }
-                    paint.rect(Rect::from_center_size(at, Vec2::splat(9.0)), 2.0, c, Stroke::new(1.0, Color32::BLACK), egui::StrokeKind::Outside);
+                    let at = draw(p, c, here);
                     if here {
                         outlined(at + Vec2::new(0.0, -14.0), &format!("{:.0}%", p.share * 100.0), 13.0, c);
                     }
                 }
+            }
+            if let Some(p) = chosen.and_then(|room| both(room, &floor.pairs, want)) {
+                let c = Color32::from_rgb(120, 230, 120);
+                let at = draw(&p.pick, c, true);
+                outlined(at + Vec2::new(0.0, 16.0), "2 rooms", 13.0, c);
             }
         }
         if !line.is_empty() {
