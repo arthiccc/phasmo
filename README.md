@@ -117,6 +117,12 @@ if it doesn't find the game, paste the folder's path in the box.
 
 build urself: `cargo build --release`. or don't, github actions builds the exe on every push.
 
+## say hi
+
+when u give something away, u mostly don't find out if it worked. people tell u when it breaks. when it helps they just keep playing, which is what they should do, but from here it looks the same as nobody using it.
+
+so if this app helped u in any way, tell me. i'm [arthic09 on steam](https://steamcommunity.com/id/arthic09) and `weeplmns` on discord. it doesn't have to be long. a "ty" makes my day.
+
 not affiliated w/ Kinetic Games. the game's data, text, maps, pictures and models are theirs, and are read from ur own copy.
 
 sound decoding: [lewton](https://github.com/RustAudio/lewton) (MIT/Apache), vorbis headers made with libvorbis (BSD) from the settings list in [python-fsb5](https://github.com/HearthSim/python-fsb5) (MIT)
