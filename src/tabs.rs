@@ -831,7 +831,7 @@ impl GuideTab {
             ui.label(RichText::new(says).strong());
             bags(ui, g, album, self.team);
             markdown(ui, section(TEAMS[self.team]), "team");
-            for title in ["Objectives fast", "Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"] {
+            for title in ["Objectives fast", "Ghost events", "Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"] {
                 ui.add_space(10.0);
                 egui::CollapsingHeader::new(RichText::new(title).strong().size(16.0)).default_open(false)
                     .show(ui, |ui| {

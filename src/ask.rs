@@ -22,9 +22,9 @@ const fn kind(group: usize, name: &'static str, gives: &'static str, cost: Optio
 
 /// The ones worth asking come first.
 pub const KINDS: &[Kind] = &[
-    kind(0, "Doors", "Each does its own thing", None, "", &["Phrase_2", "Phrase_8"]),
-    kind(0, "Lights and things", "Each does its own thing", None, "", &["Phrase_5", "Phrase_6", "Phrase_7"]),
-    kind(0, "Presence", "Each is its own request", None, "", &["Phrase_1", "Phrase_3", "Phrase_4"]),
+    kind(0, "Doors", "Works about 1 in 10 times, alone 1 in 5. Within 5 m, then wait 60 s", None, "", &["Phrase_2", "Phrase_8"]),
+    kind(0, "Lights and things", "Works about 1 in 10 times, alone 1 in 5. Within 5 m, then wait 60 s", None, "", &["Phrase_5", "Phrase_6", "Phrase_7"]),
+    kind(0, "Presence", "A sound, a touch or a ghost event. About 1 in 10, alone 1 in 5. Within 5 m, then wait 60 s", None, "", &["Phrase_1", "Phrase_3", "Phrase_4"]),
     kind(1, "Where", "Tells if the ghost is closer than 2 m", None, "Where are you", &[
         "Q_Where are you", "Q_Are you close", "Q_Can you show yourself", "Q_Give us a sign", "Q_Let us know you are here", "Q_Show yourself", "Q_Can you talk",
         "Q_Speak to us", "Q_Are you here", "Q_Are you with us", "Q_Anybody with us", "Q_Is anyone here", "Q_Anybody in the room", "Q_Anybody here",

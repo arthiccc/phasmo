@@ -19,6 +19,7 @@ pub fn show(ui: &mut Ui, ghost: i32, size: Vec2) -> String {
 fn tell(s: &Stage, ghost: i32) -> String {
     let name = NAMES.iter().find(|n| n.0 == ghost).map_or("This ghost", |n| n.1);
     match ghost {
+        EVENT => event(s),
         id::SPIRIT => incense(s),
         id::WRAITH => salt(s),
         id::PHANTOM => blink(s, ghost, "Real blink times. A Phantom is gone for 1 to 2 seconds each time"),
@@ -69,6 +70,7 @@ pub fn plan(ui: &mut Ui, team: usize, size: Vec2) -> String {
 /// Which drawings explain a section of the team guide.
 pub fn for_section(title: &str) -> &'static [i32] {
     match title {
+        "Ghost events" => &[EVENT],
         "Zero evidence" => &[id::PHANTOM, id::SPIRIT, id::WRAITH, id::REVENANT],
         "Ghosts that change with team size" => &[id::SHADE, id::GORYO, id::YUREI, id::DAYAN, id::KORMOS],
         _ => &[],
@@ -148,6 +150,46 @@ fn team_plan(s: &Stage, team: usize) -> String {
         ["Wait in the truck. An empty room helps with Shade and Goryo", "Everyone out for a minute. An empty room helps with Shade and Goryo", "Everyone out for a minute. An empty room helps with Shade and Goryo", "Everyone out for a minute. An empty room helps with Shade and Goryo"],
     ];
     says[k][team.min(3)].into()
+}
+
+/// Not a ghost: the drawing about ghost events.
+pub const EVENT: i32 = -2;
+
+// jumpscare tutorial. u have been warned by a pdf-looking animation
+fn event(s: &Stage) -> String {
+    const FAR: f32 = 17.0;
+    let (k, now) = part(s, 3, 4.0);
+    s.floor();
+    let x = |m: f32| s.at(0.07 + 0.88 * m / FAR, 0.9);
+    let tall = s.r.height() * 0.5;
+    // The two distances that matter.
+    s.p.rect_filled(Rect::from_min_max(x(2.0) - Vec2::new(0.0, tall * 1.25), x(15.0)), 0.0, GREEN.gamma_multiply(0.10));
+    s.p.rect_filled(Rect::from_min_max(x(0.0) - Vec2::new(0.0, tall * 1.25), x(2.0)), 0.0, RED.gamma_multiply(0.18));
+    for (m, c) in [(2.0, RED), (15.0, GREEN)] {
+        s.p.line_segment([x(m), x(m) - Vec2::new(0.0, tall * 1.25)], Stroke::new(2.0, c));
+        s.say(x(m) + Vec2::new(0.0, 11.0), format!("{m} m"), 13.0, c);
+    }
+    let away = match k {
+        0 => 8.0,
+        1 => 8.0 - (now * 2.2).min(6.6),
+        _ => 16.2,
+    };
+    let hiss = k == 1 && away < 2.0;
+    if k != 2 && !hiss {
+        s.ghost(x(0.0), tall, THIS);
+    }
+    s.person(x(away), tall, if hiss { RED } else { YOU });
+    if k == 0 && (1.4..1.7).contains(&now) {
+        s.p.circle_filled(x(away) - Vec2::new(tall * 0.25, tall * 0.6), 26.0, LIGHT.gamma_multiply(0.7));
+    }
+    let (title, c, says) = match k {
+        0 => ("take the photo from here", GREEN, "An event needs someone within 15 m, on the same floor. Photo first, do not walk up to it"),
+        1 if hiss => ("HISS, sanity -10%", RED, "Too close: it hisses, takes sanity and is gone"),
+        1 => ("walking up to it...", AMBER, "Too close: it hisses, takes sanity and is gone"),
+        _ => ("too far, nothing happens", DIM, "Everyone further than 15 m away or on another floor: no event"),
+    };
+    s.say(s.at(0.55, 0.12), title, 16.0, c);
+    says.into()
 }
 
 const NAMES: [(i32, &str); 14] = [(id::JINN, "Jinn"), (id::REVENANT, "Revenant"), (id::YOKAI, "Yokai"), (id::HANTU, "Hantu"),
@@ -662,7 +704,7 @@ mod tests {
     #[test]
     fn every_ghost_has_a_drawing() {
         let ctx = egui::Context::default();
-        for ghost in (0..=30).filter(|g| *g != 24) {
+        for ghost in (0..=30).filter(|g| *g != 24).chain([EVENT]) {
             for t in 0..40 {
                 let input = egui::RawInput { time: Some(t as f64 * 0.37), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(800.0))), ..Default::default() };
                 let _ = ctx.run_ui(input, |ui| assert!(!show(ui, ghost, Vec2::new(420.0, 190.0)).is_empty(), "{ghost}"));

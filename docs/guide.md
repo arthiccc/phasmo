@@ -202,6 +202,36 @@ What the game does here is from the game files. The order is advice and has not 
 - One person per objective. Player 3 always has the incense.
 - Two players at 100% in the truck slow down the sanity objective and hunts. Bring everyone inside when you need low sanity, each in a different room with a hiding spot.
 
+## Ghost events
+
+All of this is read from the game's code (0.21.1.0), except the advice at the end.
+
+**When one can start**
+
+- The ghost picks its next action after standing idle for 2 to 6 s. An event is one of the choices, and more likely at lower sanity.
+- It goes for the nearest player. That player has to be on the ghost's floor and within 15 m of it. The same room is not needed.
+- It appears at a random point in that player's room. If the point is closer than 2 m to the player, the event does not happen.
+- On medium and large maps it does not work in most rooms without a door. On small maps it does.
+
+**How it ends**
+
+- Most last 5 to 10 s, one short kind only 2 to 5 s. The singing one lasts as long as its song, up to 16 s.
+- Get too close and it ends early with a hiss, and you lose 10% sanity. An Oni takes 20%. For the walking one, too close is 2 m, or looking straight at it from 2 m.
+- One kind turns the light off. It ends when someone turns that light on or when the room is empty.
+- One is only a cloud of smoke that flies at a player. There is no ghost to photograph.
+- It leaves an EMF 4 for 20 s.
+
+**You can ask for one**
+
+- Hold the voice button and say "Show us your presence". "Give us a sign" asks for a touch, "Can you speak to us" for a sound. "Throw something", "Open a door" and "Turn this on" work too.
+- It works about 1 in 10 times, and 1 in 5 when you play alone.
+- You have to be within 5 m of the ghost and on its floor. It never works in a hunt. After a try it needs 60 s.
+
+**What to do**
+
+- Need a ghost event or a photo? Turn the lights off, stay on its floor, 5 m or closer, and ask once a minute.
+- Have the camera in your hand and take the photo at once. Do not walk up to it.
+
 ## Placement
 
 Open the Map tab and pick D.O.T.S, Camera, Book or Crucifix next to "Best spot for". Every part of every room gets its own spot, hallways too.
