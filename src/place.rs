@@ -18,8 +18,10 @@ const SPEED: f32 = 1.7;
 const WALK: f32 = 4.0 * SPEED;
 const AWAY: f32 = 2.0;
 /// Walks that are simulated for each room.
+// 160 imaginary ghosts die for every room u click. respect them
 const WALKS: usize = 160;
 /// Half the height of a ghost's body. The sensors want to see at least half of it.
+// yes i measured the ghost. no he did not consent
 const BODY: f32 = 0.9;
 /// Tier 3 swings its light this many degrees to both sides of straight out, in 5 s, and waits 0.5 s at each end.
 const SWING: f32 = 45.0;
@@ -150,6 +152,7 @@ impl Tool {
 }
 
 /// Where a tier 3 light points after `t` seconds, in radians from straight out.
+// weeeeeee
 fn swing(t: f32) -> f32 {
     let t = t.rem_euclid(2.0 * (SWING_TIME + SWING_WAIT));
     let one = |t: f32| ((t - SWING_WAIT).max(0.0) / SWING_TIME * 2.0 - 1.0) * SWING.to_radians();

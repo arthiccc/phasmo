@@ -6,42 +6,44 @@ pub const VERSION: &str = "0.21.1.0";
 
 /// Ghost ids in the game's own enum.
 pub mod id {
-    pub const SPIRIT: i32 = 0;
-    pub const WRAITH: i32 = 1;
-    pub const PHANTOM: i32 = 2;
-    pub const POLTERGEIST: i32 = 3;
-    pub const BANSHEE: i32 = 4;
-    pub const JINN: i32 = 5;
-    pub const MARE: i32 = 6;
-    pub const REVENANT: i32 = 7;
-    pub const SHADE: i32 = 8;
-    pub const DEMON: i32 = 9;
-    pub const YUREI: i32 = 10;
-    pub const ONI: i32 = 11;
-    pub const YOKAI: i32 = 12;
-    pub const HANTU: i32 = 13;
-    pub const GORYO: i32 = 14;
-    pub const MYLING: i32 = 15;
-    pub const ONRYO: i32 = 16;
-    pub const TWINS: i32 = 17;
-    pub const RAIJU: i32 = 18;
-    pub const OBAKE: i32 = 19;
-    pub const MIMIC: i32 = 20;
-    pub const MOROI: i32 = 21;
-    pub const DEOGEN: i32 = 22;
-    pub const THAYE: i32 = 23;
-    pub const GALLU: i32 = 25;
-    pub const DAYAN: i32 = 26;
-    pub const OBAMBO: i32 = 27;
-    pub const KORMOS: i32 = 28;
-    pub const ASWANG: i32 = 29;
-    pub const DEILDEGAST: i32 = 30;
+    pub const SPIRIT: i32 = 0; // the default ghost. the sims 1 of ghosts
+    pub const WRAITH: i32 = 1; // scared of salt. grown dead man btw
+    pub const PHANTOM: i32 = 2; // now u see me. no u dont
+    pub const POLTERGEIST: i32 = 3; // me looking for my keys
+    pub const BANSHEE: i32 = 4; // picks one friend and makes it everybodys problem
+    pub const JINN: i32 = 5; // pays the electricity bill, will NOT turn it off
+    pub const MARE: i32 = 6; // your dad when u leave the lights on
+    pub const REVENANT: i32 = 7; // walks like monday, runs like the last bus
+    pub const SHADE: i32 = 8; // introvert. leave them alone
+    pub const DEMON: i32 = 9; // woke up and chose violence at 100% sanity
+    pub const YUREI: i32 = 10; // SLAMS DOOR. thats it thats the ghost
+    pub const ONI: i32 = 11; // main character syndrome
+    pub const YOKAI: i32 = 12; // hates ur discord calls
+    pub const HANTU: i32 = 13; // lives in the freezer section of indomaret
+    pub const GORYO: i32 = 14; // only does it on camera. influencer
+    pub const MYLING: i32 = 15; // wears socks during hunts
+    pub const ONRYO: i32 = 16; // happy birthday to u (blows out 3 candles) (kills u)
+    pub const TWINS: i32 = 17; // two for the price of ur one life
+    pub const RAIJU: i32 = 18; // powered by ur flashlight
+    pub const OBAKE: i32 = 19; // six fingers. made by an ai image generator
+    pub const MIMIC: i32 = 20; // copies everyones homework and still gets orbs wrong
+    pub const MOROI: i32 = 21; // mf cursed me for asking a question
+    pub const DEOGEN: i32 = 22; // knows where u live, too tired to do anything about it
+    pub const THAYE: i32 = 23; // aging in real time like me debugging this
+    pub const GALLU: i32 = 25; // gets mad at SEASONING
+    pub const DAYAN: i32 = 26; // red light green light
+    pub const OBAMBO: i32 = 27; // mood swings on a 2 minute timer
+    pub const KORMOS: i32 = 28; // heard u breathe in another postcode
+    pub const ASWANG: i32 = 29; // u hid? cute
+    pub const DEILDEGAST: i32 = 30; // dont touch my stuff. ok touch my stuff
 }
 
 /// Speed of a normal ghost in m/s.
+// 1.7 m/s. faster than me on the way to a 9am class
 pub const BASE_SPEED: f32 = 1.7;
 /// Speed gained while chasing a player in sight: +5% of base per second, up to x1.65.
 pub const SIGHT_MAX: f32 = 1.65;
+// the devs looked at a killer ghost and said "what if +15%"
 pub const BLOOD_MOON: f32 = 1.15;
 /// Added to a hunt started by a cursed item. Those also skip the grace period.
 pub const CURSED_EXTRA: f32 = 20.0;
@@ -108,6 +110,7 @@ pub fn hunt(ghost: i32) -> Hunt {
 }
 
 /// What sets the ghost apart, most telling first. Speed and hunt sanity have their own notes.
+// every line here cost a tiny piece of my soul and a lot of disassembly
 pub fn abilities(ghost: i32) -> &'static [&'static str] {
     match ghost {
         id::SPIRIT => &["Smudging stops its hunts for 180 s instead of 90 s"],
@@ -176,6 +179,7 @@ pub fn hunt_length(map_size: i32, level: Level) -> f32 {
 }
 
 /// The evidence that is never removed on difficulties that hide some.
+// the ghosts that cant shut up even on insanity
 pub fn guaranteed(ghost: i32) -> Option<Evidence> {
     match ghost {
         id::GORYO => Some(Evidence::Dots),
@@ -286,6 +290,7 @@ mod tests {
     }
 
     #[test]
+    // this test exists because of ONE ghost. u know who u are
     fn mimic_orbs() {
         let mimic = ghost(id::MIMIC, [SpiritBox, Ultraviolet, Freezing]);
         assert!(possible(&mimic, &marks(&[SpiritBox, Ultraviolet, Freezing, Orb], &[]), 3));

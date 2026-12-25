@@ -31,6 +31,7 @@ use std::path::Path;
 /// Default window size.
 pub const WINDOW: [f32; 2] = [1200.0, 800.0];
 
+// abandon all sanity (100% -> 0%), ye who enter here
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
@@ -63,6 +64,7 @@ fn main() -> eframe::Result {
 }
 
 /// The logo for the title bar and the taskbar. The simple version, since it is shown small.
+// he has no name. he is just a little guy
 fn icon() -> eframe::egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/window.png")).unwrap_or_default()
 }

@@ -3,6 +3,7 @@ use crate::game::Evidence;
 use crate::rules::{self, id};
 
 /// How to check for an evidence.
+// explained like ur 5 and being chased
 pub fn how(e: Evidence) -> &'static str {
     match e {
         Evidence::Emf => "Hold the EMF Reader near things the ghost just touched. It counts only if it shows 5.",
@@ -90,6 +91,7 @@ pub fn tell(ghost: i32) -> &'static str {
 }
 
 /// Where its clue can fool you.
+// the "well actually" department
 pub fn careful(ghost: i32) -> Option<&'static str> {
     Some(match ghost {
         id::OBAKE => "Six fingers is luck, not a sure thing. Only 1 in 6 of its prints has them, the other 5 look normal. Sometimes it leaves no print at all. So normal prints do not rule it out: check many of them.",
@@ -109,6 +111,7 @@ pub fn careful(ghost: i32) -> Option<&'static str> {
 }
 
 /// How to tell it is this one when the difficulty shows no evidence: what to do, and what it must do then.
+// 0 evidence players scare me more than the ghosts
 pub fn zero(ghost: i32) -> &'static [&'static str] {
     match ghost {
         id::SPIRIT => &["Burn incense next to it and press F3. No hunt for a full 3 minutes, even at low sanity: likely a Spirit.", "A hunt before the 3 minutes are over: not a Spirit."],
@@ -146,6 +149,7 @@ pub fn zero(ghost: i32) -> &'static [&'static str] {
 }
 
 /// How to stay alive with it.
+// step 1: dont play phasmophobia
 pub fn safe(ghost: i32) -> &'static str {
     match ghost {
         id::SPIRIT => "Bring incense. It works twice as long on this one.",

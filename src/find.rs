@@ -37,11 +37,13 @@ fn score(q: &str, name: &str) -> Option<u32> {
 }
 
 /// Typos that are let through.
+// how drunk is this typo allowed to be
 fn slips(len: usize) -> u32 {
     if len >= 8 { 2 } else { 1 }
 }
 
 /// Fewest edits between two words. A swapped pair counts as one.
+// levenshtein died so u could type "bnashee"
 fn distance(a: &str, b: &str) -> u32 {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut before = vec![];

@@ -55,9 +55,11 @@ impl Sound {
         });
         Self(tx)
     }
+    // jumpscare, but its a timer
     pub fn alert(&self) {
         let _ = self.0.send(Order::Alert);
     }
+    // tap tap tap. thats not the app anymore
     pub fn steps(&self, per_minute: Option<f32>) {
         let _ = self.0.send(Order::Steps(per_minute));
     }

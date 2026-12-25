@@ -8,6 +8,7 @@ use std::f32::consts::PI;
 const YOU: Color32 = Color32::from_rgb(90, 170, 240);
 const DIM: Color32 = Color32::from_gray(150);
 /// The ghost the page is about. All others are grey.
+// ghost purple. chosen after 0 seconds of research, no regrets
 const THIS: Color32 = Color32::from_rgb(200, 150, 255);
 
 /// Draws it and returns a line that says what is going on.
@@ -86,6 +87,7 @@ fn stage(ui: &mut Ui, size: Vec2, draw: impl FnOnce(&Stage) -> String) -> String
 }
 
 /// Seen from above: the truck on the left, the ghost's room on the right.
+// 4 friends walk into a house. statistically 2.5 walk out
 fn team_plan(s: &Stage, team: usize) -> String {
     const COLOURS: [Color32; 4] = [YOU, AMBER, GREEN, Color32::from_rgb(240, 130, 190)];
     let (k, now) = part(s, 4, 4.0);
@@ -170,6 +172,7 @@ fn halves(s: &Stage, name: &str) {
 }
 
 /// This ghost against a normal one, at their real speeds on a 12 m track.
+// fast and furious: tokyo haunt
 fn race(s: &Stage, name: &str, states: &[(&str, f32, &str)]) -> String {
     const TRACK: f32 = 12.0;
     let (k, now) = part(s, states.len(), 4.5);
@@ -234,6 +237,7 @@ fn reach(s: &Stage, rows: &[(&str, f32, Color32)], far: f32, yes: &str, says: &s
     says.into()
 }
 
+// blaze it (the incense) (officer)
 fn incense(s: &Stage) -> String {
     let now = (s.run(12.0) * 230.0).min(200.0);
     for (y, name, safe, c) in [(0.3, "Spirit", 180.0, THIS), (0.68, "Other ghosts", 90.0, DIM)] {
@@ -253,6 +257,7 @@ fn incense(s: &Stage) -> String {
     "Burn incense and start the timer. No hunt for a full 180 seconds: likely a Spirit".into()
 }
 
+// passive aggressive seasoning
 fn salt(s: &Stage) -> String {
     halves(s, "Wraith");
     s.floor();
@@ -278,10 +283,12 @@ fn salt(s: &Stage) -> String {
 
 /// How long each blink lasts and how far apart they start, in seconds. These are the game's own tables.
 const SHOWN: [f32; 10] = [0.1, 0.22, 0.18, 0.08, 0.28, 0.2, 0.16, 0.25, 0.18, 0.22];
+// look at this attention seeker
 const SHOWN_ONI: [f32; 13] = [0.34, 0.28, 0.5, 0.46, 0.32, 0.26, 0.4, 0.34, 0.47, 0.3, 0.49, 0.24, 0.45];
 const SHOWN_DEOGEN: [f32; 13] = [0.27, 0.22, 0.25, 0.21, 0.28, 0.23, 0.3, 0.24, 0.29, 0.21, 0.24, 0.28, 0.26];
 const APART: [f32; 10] = [0.36, 0.6, 0.46, 1.0, 0.82, 0.3, 0.48, 0.7, 0.82, 0.45];
 const APART_FAST: [f32; 10] = [0.3, 0.45, 0.4, 0.55, 0.6, 0.32, 0.48, 0.4, 0.55, 0.5];
+// bro is on airplane mode
 const APART_PHANTOM: [f32; 10] = [1.1, 1.87, 1.2, 1.6, 1.8, 1.28, 1.7, 1.42, 2.0, 1.49];
 
 type Blinker = (i32, &'static str, &'static [f32], &'static [f32], &'static str);
@@ -292,6 +299,7 @@ const BLINKERS: [Blinker; 4] = [
     (id::ONI, "Oni", &SHOWN_ONI, &APART_FAST, "77%"),
 ];
 
+// peekaboo as a service
 fn visible(t: f32, shown: &[f32], apart: &[f32]) -> bool {
     let t = t.rem_euclid(30.0);
     let (mut start, mut n) = (0.0, 0);
@@ -416,6 +424,7 @@ fn room(s: &Stage, area: Rect) {
     s.p.line_segment([area.right_center() - Vec2::new(0.0, 16.0), area.right_center() + Vec2::new(0.0, 16.0)], Stroke::new(5.0, WALL));
 }
 
+// he will move the cup when u leave ok. he gets nervous
 fn shy(s: &Stage) -> String {
     let (k, now) = part(s, 2, 4.0);
     let area = Rect::from_min_max(s.at(0.14, 0.1), s.at(0.6, 0.9));
@@ -463,6 +472,7 @@ fn door(s: &Stage, frame: Rect, open: f32, c: Color32) {
     s.p.circle_filled(at(w * 0.88, frame.height() * 0.53), 4.0, LIGHT);
 }
 
+// this door has more screen time than the ghost
 fn doors(s: &Stage) -> String {
     halves(s, "Yurei");
     let (_, now) = part(s, 1, 6.0);
@@ -516,6 +526,7 @@ fn dots(s: &Stage) -> String {
     if inside { "Someone in the room: you never see the green figure".into() } else { "Nobody in the room: the camera sees it".into() }
 }
 
+// make a wish
 fn candles(s: &Stage) -> String {
     let (_, now) = part(s, 1, 7.0);
     s.floor();
@@ -540,6 +551,7 @@ fn candles(s: &Stage) -> String {
     if out >= 3 { "After the third one it can hunt right away, at any sanity".into() } else { "It blows out flames. Count them".into() }
 }
 
+// ctrl+c ctrl+v ghost
 fn twins(s: &Stage) -> String {
     let (_, now) = part(s, 1, 3.5);
     let on = (1.0..2.2).contains(&now);
@@ -562,6 +574,7 @@ fn twins(s: &Stage) -> String {
     "Two things move in two places at the same time. Hunts are a bit slow (1.5 m/s) or a bit fast (1.9 m/s)".into()
 }
 
+// 5, 5, 5, 5, SIX, 5. sir thats not a hand
 fn prints(s: &Stage) -> String {
     let lit = s.run(6.0) * 7.0;
     for i in 0..6 {
@@ -586,6 +599,7 @@ fn prints(s: &Stage) -> String {
     "About 1 in 6 prints has six fingers. That is an Obake for sure (or The Mimic playing one)".into()
 }
 
+// spiderman pointing at spiderman
 fn mask(s: &Stage) -> String {
     let (k, _) = part(s, 4, 2.2);
     let (text, c) = [("acts like a Banshee", RED), ("now like a Hantu", YOU), ("now like a Jinn", AMBER), ("now like a Shade", DIM)][k];
@@ -618,6 +632,7 @@ fn closer(s: &Stage) -> String {
     if v > 1.7 { "Far away: it runs straight to you, it always knows where you are".into() } else { "Close: it nearly stops. Just walk around it, do not hide".into() }
 }
 
+// hide and seek world champion 1973, found 1973
 fn closet(s: &Stage) -> String {
     let (_, now) = part(s, 1, 6.0);
     s.floor();

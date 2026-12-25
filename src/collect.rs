@@ -28,6 +28,7 @@ pub struct Item {
     pub art: Arts,
 }
 
+// gotta catch em all (legally different)
 pub const SETS: [&str; 6] = ["ID cards", "Badges", "Achievements", "Charms", "Event trophies", "Lobby pieces"];
 
 /// Titles that have another key than the card itself.

@@ -39,6 +39,7 @@ pub fn of(ghost: i32) -> &'static [(&'static str, &'static str)] {
 }
 
 /// Glowing green on nothing, as in the game: the texture only gives the shape.
+// green because radioactive hands are scarier
 fn glow(mut p: Picture) -> Picture {
     let flat = p.rgba.chunks_exact(4).all(|c| c[3] == p.rgba[3]);
     for c in p.rgba.chunks_exact_mut(4) {
@@ -90,6 +91,7 @@ type Answer = (Key, Result<Picture, String>);
 
 /// Every picture asked for so far.
 #[derive(Default)]
+// family photos. nobody in them is alive
 pub struct Album {
     got: HashMap<Key, Option<Result<TextureHandle, String>>>,
     line: Option<(Sender<Key>, Receiver<Answer>)>,

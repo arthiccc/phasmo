@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 type V3 = [f32; 3];
 const CARDS: &str = "sharedassets0.assets";
+// they called the lobby level2. ok. sure
 const LOBBY: &str = "level2";
 const RESOURCE_MANAGER: i32 = 147;
 const SPRITE: i32 = 213;
@@ -229,6 +230,7 @@ pub struct Reader {
 }
 
 /// The open shape of each writing book, and how many different pages the ghost can write.
+// u handed a murderer a pen
 pub const BOOKS: [(&str, usize); 3] = [("Notepad_Open", 3), ("Open_Book_1", 7), ("Writing_Book_3", 3)];
 
 fn book_page(tier: usize, page: usize) -> String {
@@ -249,6 +251,7 @@ struct Mesh {
     indices: Vec<u32>,
 }
 
+// 16 bit floats: for when u want math but worse
 fn half(v: u16) -> f32 {
     let (sign, e, m) = (if v >> 15 == 1 { -1.0 } else { 1.0 }, (v >> 10 & 31) as i32, (v & 1023) as f32);
     sign * if e == 0 { m * 2f32.powi(-24) } else { (1.0 + m / 1024.0) * 2f32.powi(e - 15) }
@@ -492,6 +495,7 @@ impl Reader {
     }
 
     /// An open writing book of this tier (from 0) seen from above, with one of its written pages.
+    // first try it drew the cover. upside down. art
     pub fn book(&mut self, tier: usize, page: usize) -> Res<Picture> {
         let (shape, _) = BOOKS[tier.min(2)];
         let (file, id) = self.named(43, shape)?;
@@ -535,6 +539,7 @@ impl Reader {
     }
 
     /// Adds what can be seen of an object and everything under it.
+    // turtles all the way down
     fn gather(&mut self, object: i64, above: &Steps, depth: u32, parts: &mut Vec<Part>) -> Res<()> {
         let f = self.file(LOBBY)?;
         let raw = f.raw(object)?;

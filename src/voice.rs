@@ -22,6 +22,7 @@ const SETUPS: &[u8] = include_bytes!("../assets/vorbis.gz");
 
 /// The sounds of one kind, such as every Banshee scream.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+// a spotify playlist nobody asked for
 pub enum Kind {
     BansheeScream,
     Whisper,
@@ -267,6 +268,7 @@ struct Pcm {
     samples: Vec<i16>,
 }
 
+// 137 mystery headers in a trenchcoat pretending to be one audio format
 fn setup(checksum: u32) -> Res<(u8, u8, Vec<u8>)> {
     let mut all = Vec::new();
     flate2::read::GzDecoder::new(SETUPS).read_to_end(&mut all)?;
@@ -284,6 +286,7 @@ fn setup(checksum: u32) -> Res<(u8, u8, Vec<u8>)> {
 }
 
 /// Decodes a bank with one sound.
+// fsb5: because .ogg would have been too easy and made people happy
 fn decode(bank: &[u8]) -> Res<Pcm> {
     let mut c = Cursor::new(bank);
     if c.take(4)? != b"FSB5" {
@@ -344,6 +347,7 @@ fn decode(bank: &[u8]) -> Res<Pcm> {
 }
 
 /// A complete wave file, evened out so quiet recordings can be heard.
+// makes the banshee LOUDER. ur welcome. sorry
 fn wave(s: &Pcm) -> Vec<u8> {
     let peak = s.samples.iter().map(|v| v.unsigned_abs()).max().unwrap_or(1).max(1) as f32;
     let gain = (24000.0 / peak).min(8.0);
@@ -407,6 +411,7 @@ fn play(wave: Vec<u8>) {
 type Played = Result<(Vec<Clip>, usize), String>;
 
 /// The triangle is drawn, because the font on some computers has none and shows a square.
+// rip the play button that was a square. 2026 - 2026. it did its best
 struct PlayButton<'a>(&'a str);
 
 impl eframe::egui::Widget for PlayButton<'_> {
@@ -485,6 +490,7 @@ impl Voices {
 }
 
 /// Tries every ghost sound, for the `check` command.
+// screams 21 times in a row to make sure screaming works
 pub fn check(data: &Path, scripts: &HashMap<i64, String>) {
     for kind in [Kind::BansheeScream, Kind::Whisper, Kind::DeogenBreath, Kind::Answer, Kind::Where, Kind::Age, Kind::Mood, Kind::Man, Kind::Woman, Kind::Event, Kind::StepWood, Kind::StepCarpet,
         Kind::DoorShut, Kind::DoorRattle, Kind::DoorCreak, Kind::DoorSlam, Kind::Emf(0, false), Kind::Emf(0, true), Kind::Emf(1, true), Kind::Emf(2, false), Kind::Emf(2, true)] {

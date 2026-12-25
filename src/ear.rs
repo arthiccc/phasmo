@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::mpsc::{channel, TryRecvError};
 use std::time::{Duration, Instant};
 
+// 16 khz. enough to hear u scream
 const RATE: usize = 16000;
 type Ptr = *mut c_void;
 
@@ -97,6 +98,7 @@ fn say(parts: &[&str]) {
     let _ = writeln!(out, "{line}").and_then(|_| out.flush());
 }
 
+// testing testing. ghost is this thing on
 fn microphones() -> Vec<String> {
     // SAFETY: plain calls with a buffer of the right size.
     unsafe {

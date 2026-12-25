@@ -7,6 +7,7 @@ use crate::photo::{Album, Key};
 use crate::voice::{Kind, Voices};
 
 /// Pictures from the game with a line about each.
+// evidence, your honor
 pub fn pictures(e: Evidence) -> Vec<(Key, &'static str)> {
     match e {
         Evidence::Emf => vec![(Key::Photo("EMF 5"), "EMF 5")],
@@ -24,6 +25,7 @@ pub fn pictures(e: Evidence) -> Vec<(Key, &'static str)> {
 }
 
 /// Where to look, read from what has a print in the game's levels.
+// csi: tanglewood
 const UV: [&str; 4] = [
     "Hand: every kind of door (rooms, closets, lockers, the fuse box), windows, mirrors, tents, cool boxes.",
     "One finger: light switches, lamps, TV remotes.",

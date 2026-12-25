@@ -42,6 +42,7 @@ impl Stage<'_> {
         self.p.text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), c);
     }
     /// Seen from the side, standing on `foot`.
+    // casper if he paid rent
     pub fn ghost(&self, foot: Pos2, tall: f32, c: Color32) {
         let wide = tall * 0.2;
         self.p.circle_filled(foot - Vec2::new(0.0, tall * 0.88), tall * 0.12, c);
@@ -69,6 +70,7 @@ impl Stage<'_> {
         self.p.add(m);
     }
     /// A player, from the side.
+    // u. the snack
     pub fn person(&self, foot: Pos2, tall: f32, c: Color32) {
         let part = |x: f32, top: f32, w: f32, h: f32| {
             self.p.rect_filled(Rect::from_min_size(foot + Vec2::new((x - w / 2.0) * tall, -top * tall), Vec2::new(w, h) * tall), tall * 0.05, c);
@@ -78,6 +80,7 @@ impl Stage<'_> {
         part(-0.07, 0.38, 0.11, 0.38);
         part(0.07, 0.38, 0.11, 0.38);
     }
+    // floor
     pub fn floor(&self) {
         self.p.line_segment([self.at(0.0, 0.9), self.at(1.0, 0.9)], Stroke::new(2.0, LINE));
     }
@@ -123,6 +126,7 @@ pub fn show(ui: &mut Ui, item: &str, tier: usize, look: &Look, size: Vec2) -> St
     }
 }
 
+// beep beep beep BEEP BEEP. ok im leaving
 fn emf(s: &Stage, tier: usize, level: usize) -> String {
     let level = level.clamp(1, 5);
     let shake = (s.t * 23.0).sin() * 0.02 + (s.t * 41.0).sin() * 0.012;
@@ -325,6 +329,7 @@ fn sound(s: &Stage, tier: usize) -> String {
     format!("The map in the van. A sound in the blue area blinks. {}", match tier { 0 => "Tier I has one size".into(), 1 => format!("Tier II, size: {name}"), _ => format!("Tier III, listens {name}") })
 }
 
+// its not haunted its just the AC at the warnet
 fn cold(s: &Stage, tier: usize) -> String {
     let speed = [14.0, 9.0, 6.0][tier];
     let v = 16.0 - 20.0 * (s.run(speed) * 1.25).min(1.0);
@@ -346,6 +351,7 @@ fn cold(s: &Stage, tier: usize) -> String {
     if cold { "Below 0: this is the evidence. Mark Freezing".into() } else if v < 6.0 { "Getting cold. The ghost's room is often the coldest, but only below 0 counts".into() } else { "Hold it in a room and wait. It needs some seconds".into() }
 }
 
+// ctrl+z for murder
 fn crucifix(s: &Stage, tier: usize) -> String {
     let mid = s.at(0.6, 0.5);
     // The height of the drawing is 11 m.
@@ -416,6 +422,7 @@ fn salt(s: &Stage, tier: usize) -> String {
     if x > 0.52 { "It stepped in the salt. Its steps glow if it has Ultraviolet. A Wraith never steps in it".into() } else { "The ghost walks up to the salt".into() }
 }
 
+// breakfast
 fn pills(s: &Stage, tier: usize, pill: i32) -> String {
     let area = Rect::from_center_size(s.at(0.5, 0.56), Vec2::new(s.r.width() * 0.8, 30.0));
     let slow = [8.0, 5.0, 3.0][tier];
@@ -431,6 +438,7 @@ fn pills(s: &Stage, tier: usize, pill: i32) -> String {
     format!("+{pill}% on the difficulty you picked. {}", ["It fills slowly", "It fills faster", "It fills fastest, and you can sprint without getting tired"][tier])
 }
 
+// where are u? "BEHIND" cool cool cool cool cool
 fn radio(s: &Stage, tier: usize) -> String {
     let body = Rect::from_center_size(s.r.center(), Vec2::new(s.r.height() * 0.95, s.r.height() * 0.84));
     s.p.rect_filled(body, 10.0, Color32::from_rgb(52, 54, 60));
@@ -521,6 +529,7 @@ fn rods(s: &Stage) -> String {
     if cross > 0.6 { "Crossed: the bone is that way".into() } else { "Turn slowly. The rods cross when you face the bone".into() }
 }
 
+// tier 1 has the light output of a sad potato
 fn torch(s: &Stage, tier: usize) -> String {
     s.p.rect_filled(s.r, 6.0, Color32::from_rgb(12, 13, 18));
     let you = s.at(0.08, 0.5);

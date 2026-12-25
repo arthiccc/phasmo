@@ -11,6 +11,7 @@ use crate::unity::{self, SerializedFile, MONO_BEHAVIOUR, TEXT_ASSET};
 const NAV_MESH_AGENT: i32 = 195;
 const MAX_OBJECT: u32 = 8 << 20;
 /// Small enough to copy over a slow connection.
+// split in pieces because the internet is also haunted
 const PART: usize = 15 << 20;
 
 const WANTED: &[&str] = &[
@@ -65,6 +66,7 @@ fn unity_files(data: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+// yeets the interesting bits into a zip and runs
 pub fn run(game: &Path) -> Result<(), Box<dyn Error>> {
     let data = game.join("Phasmophobia_Data");
     if !data.is_dir() {

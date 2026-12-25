@@ -24,6 +24,7 @@ const fn m(ghosts: &'static [i32], claim: &'static str, answer: Answer, why: &'s
     Myth { ghosts, claim, answer, why }
 }
 
+// "trust me bro" vs the actual game code. bro lost
 pub const ALL: &[Myth] = &[
     m(&[id::DEOGEN, id::ONI, id::PHANTOM], "The Deogen blinks like a normal ghost.", False, "You see it about 55% of a hunt. A normal ghost 31%, an Oni 77%, a Phantom 12%."),
     m(&[id::YUREI], "A door that clicks is a Yurei.", False, "Every door clicks when it falls shut, also when you close it."),
@@ -49,6 +50,7 @@ pub const ALL: &[Myth] = &[
 ];
 
 /// The lines about these ghosts, or all of them.
+// ur friend with 800 hours is about to be very quiet
 pub fn show(ui: &mut Ui, ghost: Option<i32>) {
     for x in ALL.iter().filter(|x| ghost.is_none_or(|g| x.ghosts.contains(&g))) {
         let (word, c) = match x.answer {

@@ -17,6 +17,7 @@ const fn info(what: &'static str, how: &'static [&'static str], tiers: [&'static
     Info { what, how, tiers }
 }
 
+// ikea manual for exorcists
 pub fn about(name: &str) -> Option<Info> {
     Some(match name {
         "Crucifix" => info("Stops the ghost from starting a hunt. Your best protection.",

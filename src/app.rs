@@ -16,11 +16,13 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
+// if ur name isnt antar this path is just decoration
 const DEFAULT_DIR: &str = r"D:\SteamLibrary\steamapps\common\Phasmophobia";
 const GREEN: Color32 = Color32::from_rgb(120, 200, 130);
 const AMBER: Color32 = Color32::from_rgb(230, 180, 90);
 const RED: Color32 = Color32::from_rgb(225, 110, 100);
 /// Taps further apart than this start a new count.
+// 2 seconds without a tap: either it stopped or u did
 const TAP_GAP: Duration = Duration::from_secs(2);
 
 type Loaded = Result<Game, String>;
@@ -80,6 +82,7 @@ enum Pressed {
 }
 
 /// All keys that work in the game. Without Ctrl they also work while Shift is held to run.
+// left hand: hotkeys. right hand: shaking
 fn hotkeys() -> Vec<(HotKey, Pressed)> {
     let mut out = Vec::new();
     for (action, ctrl, code, _) in KEYS {
@@ -181,6 +184,7 @@ fn key(action: Action) -> &'static str {
     KEYS.iter().find(|k| k.0 == action).map_or("", |k| k.3)
 }
 
+// one struct to haunt them all
 pub struct App {
     dir: String,
     state: State,
@@ -1060,6 +1064,7 @@ impl App {
     }
 
     /// Everything about one ghost.
+    // a dating profile, but for ghosts
     fn page(&mut self, ui: &mut Ui, g: &Game, x: &game::Ghost) {
         let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
         let (s, h) = (rules::speed(x.id), rules::hunt(x.id));

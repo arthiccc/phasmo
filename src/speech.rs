@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 /// Word, IPA (American), and how an Indonesian would spell the sound. Capitals carry the stress, ê is the e in "emas".
 /// th = tongue between the teeth without voice, dh = the same with voice.
+// logat boss fight
 const WORDS: &[(&str, &str, &str)] = &[
     ("a", "ə", "ê"), ("activity", "ækˈtɪvəti", "ekTIvêti"), ("age", "eɪdʒ", "eij"), ("ago", "əˈɡoʊ", "êGOU"), ("alone", "əˈloʊn", "êLOUN"),
     ("alright", "ɔlˈraɪt", "olRAIT"), ("am", "æm", "em"), ("angry", "ˈæŋɡri", "ENG-gri"), ("anybody", "ˈɛniˌbɑdi", "Énibadi"),
@@ -288,6 +289,7 @@ struct Try {
 
 impl Try {
     /// The game looks for the phrase anywhere in what it heard.
+    // "wer ar yu" -> close enough, welcome back
     fn right(&self, target: &str) -> bool {
         self.phrase.as_ref().is_some_and(|p| holds(&p.0, target))
     }

@@ -73,6 +73,7 @@ pub const KINDS: &[Kind] = &[
 ];
 
 /// Of a kind the game has phrases for but no answer.
+// left on read by a dead guy
 pub const SKIP: &str = "The ghost never answers these. Skip them";
 
 impl Kind {

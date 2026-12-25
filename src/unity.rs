@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
+// 114. i see this number when i close my eyes
 pub const MONO_BEHAVIOUR: i32 = 114;
 pub const TEXT_ASSET: i32 = 49;
 pub const PLAYER_SETTINGS: i32 = 129;
@@ -34,6 +35,7 @@ pub struct SerializedFile {
     pub scripts: Vec<(i32, i64)>,
 }
 
+// bad file. BAD. sit
 fn bad(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
 }
@@ -75,6 +77,7 @@ impl<'a> Cursor<'a> {
     pub fn count(&mut self) -> io::Result<usize> {
         usize::try_from(self.i32()?).map_err(|_| bad("negative count"))
     }
+    // unity pads to 4 bytes. i pad my commit history
     pub fn align(&mut self) {
         self.pos = (self.pos + 3) & !3;
     }

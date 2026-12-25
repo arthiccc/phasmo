@@ -110,6 +110,7 @@ struct Transform {
     rect: bool,
 }
 
+// quaternions. nobody knows how they work, dont let anyone lie to u
 pub fn rotate(q: [f32; 4], v: V3) -> V3 {
     let [x, y, z, w] = q;
     let c = [y * v[2] - z * v[1] + w * v[0], z * v[0] - x * v[2] + w * v[1], x * v[1] - y * v[0] + w * v[2]];
@@ -245,6 +246,7 @@ impl Scene<'_> {
 }
 
 /// Decides which floor a height belongs to, the way the game does.
+// floors: also a type of ghost bait
 struct Heights {
     /// (box, floor) areas that override the heights.
     areas: Vec<((i64, V3, V3), i32)>,

@@ -117,6 +117,7 @@ pub struct Phrase {
 }
 
 /// These are in the table, but the game's code never uses them.
+// cut content. the real ghosts
 const UNUSED: [&str; 4] = ["Ouija_Close3", "Ouija_Close4", "Ouija_Close5", "Wish_More"];
 
 fn phrases(text: &HashMap<String, String>) -> Vec<Phrase> {
@@ -301,6 +302,7 @@ fn version(data: &Path) -> Res<String> {
         .map(str::to_owned).ok_or_else(|| "game version not found".into())
 }
 
+// opens a 900 MB file to find 30 guys
 pub fn load(dir: &Path) -> Res<Game> {
     let data = dir.join("Phasmophobia_Data");
     if !data.is_dir() {

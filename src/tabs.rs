@@ -526,6 +526,7 @@ pub struct MediaTab {
 }
 
 /// First shot plus repeats, each with the bonus of the camera tier (0, 1 or 2).
+// dying for $20
 pub fn reward(unique: i32, duplicate: i32, shots: i32, tier: i32) -> i32 {
     if shots <= 0 { 0 } else { unique + tier + (shots - 1) * (duplicate + tier) }
 }
@@ -585,6 +586,7 @@ impl MediaTab {
 }
 
 /// A random number below `n`. The hasher is seeded by the system.
+// haunted dice
 fn random(n: usize) -> usize {
     std::collections::hash_map::RandomState::new().build_hasher().finish() as usize % n.max(1)
 }
@@ -662,6 +664,7 @@ fn find_section<'a>(guide: &'a str, title: &str) -> &'a str {
 }
 
 /// Draws the bits of markdown the guide uses: bold lines, lists and one kind of table.
+// worlds smallest markdown parser. do not feed it real markdown
 fn markdown(ui: &mut Ui, text: &str, salt: &str) {
     let rows: Vec<&str> = text.lines().filter(|l| l.starts_with('|') && !l.starts_with("|---")).collect();
     let mut drawn = false;
@@ -703,6 +706,7 @@ fn markdown(ui: &mut Ui, text: &str, salt: &str) {
 
 /// What to carry on each walk: a title, then who takes what.
 type Walk = (&'static str, &'static [(&'static str, [&'static str; 3])]);
+// 3 slots. THREE. they have two hands and pockets and its THREE
 const BAGS: [&[Walk]; 4] = [
     &[
         ("Trip 1", &[("You", ["EMF Reader", "D.O.T.S. Projector", "Ghost Writing Book"])]),

@@ -45,6 +45,7 @@ fn objective(raw: &[u8], text: &HashMap<String, String>) -> Res<Objective> {
 }
 
 /// The handwriting font of the game's board.
+// stole the ghost hunters handwriting. it was already on ur disk so its fine
 pub fn handwriting(data: &Path) -> Res<Vec<u8>> {
     const FONT: i32 = 128;
     let mut f = SerializedFile::open(&data.join("sharedassets0.assets"))?;
@@ -179,6 +180,7 @@ impl BoardTab {
         });
     }
 
+    // pepe silvia lives here
     fn cork(&mut self, ui: &mut Ui, board: &Board, name: &mut String, alone: &mut bool) {
         let behind = ui.painter().add(egui::Shape::Noop);
         let area = egui::Frame::new().inner_margin(20.0).show(ui, |ui| {
@@ -827,6 +829,7 @@ fn roman(tier: i32) -> &'static str {
 }
 
 /// Who does what for the picked objectives, by team size from 0.
+// speedrunning trauma any%
 pub fn fast_plan(picked: &[(i32, bool)], board: &Board, team: usize) -> Vec<(&'static str, Vec<String>)> {
     let who = [["You", "You", "You", "You"], ["Player 1", "Player 2", "Player 2", "Everyone"], ["Player 2", "Player 1", "Player 3", "Everyone"], ["Player 2", "Player 4", "Player 3", "Everyone"]][team.min(3)];
     let when = ["On the first walk in", "While you test the room", "In the first hunt", "At the very end"];
