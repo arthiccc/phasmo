@@ -1,6 +1,8 @@
 //! Everything the game listens for, how to say it, and Windows' own voice and speech recognition to practise with.
 use crate::ask::{self, KINDS};
+use crate::flow;
 use crate::game::Phrase;
+use crate::tally::Tally;
 use eframe::egui::{self, Align2, Color32, FontId, Key, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -332,6 +334,14 @@ pub struct SpeechTab {
     mine: BTreeMap<String, String>,
     /// Phrases the recogniser has accepted from this player.
     done: BTreeSet<String>,
+    /// How every line went, and the state before the last try so that it can be taken back.
+    tally: Tally,
+    before: Option<(usize, Tally, bool)>,
+    /// Leaves the line that works best for this player on its own.
+    fixed: bool,
+    /// Shows the results instead of a group.
+    results: bool,
+    sure: bool,
     /// Something new was heard and still has to be judged.
     fresh: bool,
     /// Move on by itself after a phrase was accepted.
@@ -374,6 +384,8 @@ impl SpeechTab {
             match l.split_once('\t') {
                 Some(("+", t)) => { me.done.insert(t.to_owned()); }
                 Some(("auto", v)) => me.auto = v == "true",
+                Some(("fixed", v)) => me.fixed = v == "true",
+                Some((k @ ("log" | "word"), rest)) => me.tally.read(k, rest),
                 Some((k, t)) => { me.mine.insert(k.to_owned(), t.to_owned()); }
                 None => {}
             }
@@ -383,6 +395,7 @@ impl SpeechTab {
 
     /// Shows one phrase, also when its type is folded away.
     pub fn jump(&mut self, all: &[Phrase], n: usize) {
+        self.results = false;
         self.find.clear();
         self.group = all[n].group;
         if let Some(k) = ask::of(&all[n]) {
@@ -395,7 +408,7 @@ impl SpeechTab {
     /// The player's own choices and progress, to be saved.
     pub fn lines(&self) -> String {
         let mine = self.mine.iter().map(|(k, t)| format!("{k}\t{t}"));
-        mine.chain(self.done.iter().map(|t| format!("+\t{t}"))).chain([format!("auto\t{}", self.auto)]).collect::<Vec<_>>().join("\n")
+        mine.chain(self.done.iter().map(|t| format!("+\t{t}"))).chain([format!("auto\t{}", self.auto)]).chain(self.fixed.then(|| "fixed\ttrue".to_owned())).chain(self.tally.save()).collect::<Vec<_>>().join("\n")
     }
 
     fn send(&mut self, ctx: &egui::Context, all: &[Phrase], data: &Path, engine: Engine, line: &str) -> bool {
@@ -520,10 +533,13 @@ impl SpeechTab {
                 }
                 Msg::Unsure => {
                     self.guess = None;
+                    // Windows still tells what it heard.
+                    self.fresh |= engine == Engine::Game;
                     self.last = Some(Try { pick: self.pick, engine, phrase: None, free: (engine == Engine::Game).then(String::new) });
                 }
                 Msg::Free(t) => {
                     if let Some(l) = &mut self.last {
+                        self.fresh |= l.phrase.is_none() && l.free.is_none() && !t.is_empty();
                         l.free = Some(t);
                     }
                 }
@@ -559,30 +575,107 @@ impl SpeechTab {
     /// The one line to say for a kind.
     fn line(&self, all: &[Phrase], kind: usize) -> Option<usize> {
         let find = |text: &str| all.iter().position(|p| p.group == KINDS[kind].group && ask::of(p) == Some(kind) && p.text.eq_ignore_ascii_case(text));
-        self.mine.get(&slot(kind)).and_then(|t| find(t)).or_else(|| find(KINDS[kind].best))
-            .or_else(|| all.iter().position(|p| ask::of(p) == Some(kind)))
+        if let Some(own) = self.mine.get(&slot(kind)).and_then(|t| find(t)) {
+            return Some(own);
+        }
+        let usual = find(KINDS[kind].best).or_else(|| all.iter().position(|p| ask::of(p) == Some(kind)))?;
+        if self.fixed {
+            return Some(usual);
+        }
+        // Another wording has to be proven better by this player.
+        let same = (0..all.len()).filter(|i| ask::of(&all[*i]) == Some(kind) && self.worked(&all[*i].text));
+        let best = same.max_by(|a, b| self.trust(&all[*a].text).total_cmp(&self.trust(&all[*b].text)).then(b.cmp(a)));
+        Some(best.filter(|b| self.trust(&all[*b].text) > self.trust(&all[usual].text)).unwrap_or(usual))
+    }
+
+    fn by(&self) -> char {
+        if self.engine == Engine::Game { 'g' } else { 'w' }
+    }
+
+    fn worked(&self, text: &str) -> bool {
+        self.tally.get(self.by(), text).map_or(self.done.contains(text), |l| l.good() > 0)
+    }
+
+    /// 0 to 1. A half for what was never tried, a bit more for a tick from before tries were counted.
+    fn trust(&self, text: &str) -> f32 {
+        self.tally.get(self.by(), text).map_or(if self.done.contains(text) { 0.6 } else { 0.5 }, |l| l.score())
+    }
+
+    /// What to say instead of a line that keeps being missed, with the same answer: what worked before, else something new.
+    fn instead(&self, all: &[Phrase], i: usize) -> Option<usize> {
+        let kind = ask::of(&all[i]).filter(|k| !KINDS[*k].best.is_empty())?;
+        let own = self.trust(&all[i].text);
+        let rank = |n: usize| {
+            let t = &all[n].text;
+            // New ones: few hard sounds, and not too short.
+            (self.trust(t), -(traps(t).len() as f32) - if words(t).len() < 3 { 2.0 } else { 0.0 })
+        };
+        (0..all.len()).filter(|n| *n != i && ask::of(&all[*n]) == Some(kind) && !all[*n].text.eq_ignore_ascii_case(&all[i].text) && self.trust(&all[*n].text) > own)
+            .max_by(|a, b| { let (a, b) = (rank(*a), rank(*b)); a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)) })
+    }
+
+    /// Notes how the last try went.
+    fn judge(&mut self, all: &[Phrase]) {
+        let (Some(t), Some(p)) = (&self.last, all.get(self.pick)) else { return };
+        if t.pick != self.pick {
+            return;
+        }
+        let right = t.right(&p.text);
+        let heard = t.phrase.as_ref().map(|x| x.0.clone()).or(t.free.clone()).unwrap_or_default();
+        // Breath and noise come in as one of these.
+        if !right && ["the", "huh", "a", "uh", "hm", "hmm", "mm"].contains(&heard.trim().to_lowercase().as_str()) {
+            return;
+        }
+        // Another line of the game, said word for word and not close to this one: that one gets it.
+        let near = |x: &Phrase| words(&p.text).iter().filter(|w| words(&x.text).contains(w)).count() * 2 >= words(&p.text).len();
+        if let Some(other) = all.iter().find(|x| !right && words(&x.text) == words(&heard) && !near(x)) {
+            self.before = None;
+            self.tally.add(self.by(), &other.text, true, "", []);
+            self.done.insert(other.text.clone());
+            return;
+        }
+        let marks: Vec<_> = words(&p.text).into_iter().zip(if right { vec![true; words(&p.text).len()] } else { t.marks(&p.text) }).collect();
+        self.before = Some((self.pick, self.tally.clone(), self.done.contains(&p.text)));
+        self.tally.add(self.by(), &p.text, right, &heard, marks);
+        if right {
+            self.done.insert(p.text.clone());
+            self.next_at = self.auto.then(|| Instant::now() + Duration::from_millis(1600));
+        }
+    }
+
+    /// "first try" or "4 of 5", with its colour.
+    fn badge(&self, text: &str) -> Option<(String, Color32)> {
+        let l = self.tally.get(self.by(), text)?;
+        let n = l.tries.len();
+        Some(if l.clean() { (if n == 1 { "first try".into() } else { format!("{n} of {n}") }, GREEN) } else { (format!("{} of {n}", l.good()), if l.poor() { ORANGE } else { Color32::GRAY }) })
     }
 
     pub fn show(&mut self, ui: &mut Ui, all: &[Phrase], data: &Path) {
         self.take();
         if std::mem::take(&mut self.fresh) {
-            if let (Some(t), Some(p)) = (&self.last, all.get(self.pick)) {
-                if t.pick == self.pick && t.right(&p.text) {
-                    self.done.insert(p.text.clone());
-                    self.next_at = self.auto.then(|| Instant::now() + Duration::from_millis(1600));
-                }
-            }
+            self.judge(all);
         }
         let find = self.find.trim().to_lowercase();
         ui.horizontal_wrapped(|ui| {
             for (i, g) in GROUPS.iter().enumerate() {
-                if ui.selectable_label(self.group == i && find.is_empty(), RichText::new(g.0).size(15.0)).clicked() {
+                if ui.selectable_label(self.group == i && find.is_empty() && !self.results, RichText::new(g.0).size(15.0)).clicked() {
+                    self.results = false;
                     self.group = i;
                     self.find.clear();
                 }
             }
-            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find in all").desired_width(150.0));
+            if ui.selectable_label(self.results, RichText::new("My results").size(15.0)).on_hover_text("What works for you, and what to say instead").clicked() {
+                (self.results, self.sure) = (true, false);
+                self.leave();
+            }
+            if ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find in all").desired_width(150.0)).changed() {
+                self.results = false;
+            }
         });
+        if self.results {
+            self.summary(ui, all);
+            return;
+        }
         ui.add(egui::Label::new(RichText::new(if find.is_empty() { GROUPS[self.group].1 } else { "Everything that fits, from all four." }).weak()).wrap());
         ui.separator();
         // (kind, line to say, its phrases), in the order of the table. New phrases of a later game come last.
@@ -618,7 +711,9 @@ impl SpeechTab {
                     of.retain(|i| *i != l);
                     of.insert(0, l);
                 } else {
-                    *of = vec![l];
+                    // The one that is open stays, also when another one became the line to say.
+                    of.retain(|i| *i == l || *i == self.pick);
+                    of.sort_by_key(|i| *i != l);
                 }
             }
         }
@@ -768,6 +863,12 @@ impl SpeechTab {
                 }
                 right = b.min.x - 8.0;
             }
+            if let Some((text, colour)) = self.badge(&p.text) {
+                let g = ui.painter().layout_no_wrap(text, FontId::proportional(12.0), colour);
+                let at = egui::pos2(right - g.size().x, y - g.size().y / 2.0);
+                right = at.x - 10.0;
+                ui.painter().galley(at, g, colour);
+            }
             if let Some(c) = k.filter(|_| main).and_then(|k| k.cost) {
                 let (text, colour) = if c == 0 { ("free".to_owned(), GREEN) } else { (format!("-{c} sanity"), if c >= 20 { ORANGE } else { Color32::GRAY }) };
                 ui.painter().text(egui::pos2(right, y), Align2::RIGHT_CENTER, text, FontId::proportional(12.0), colour);
@@ -830,6 +931,7 @@ impl SpeechTab {
         });
         ui.add_space(6.0);
         self.mic_box(ui, p, all, data);
+        self.advice(ui, p, all);
         self.mic_settings(ui, all, data);
         ui.add_space(6.0);
         egui::Grid::new("words").num_columns(4).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
@@ -861,9 +963,213 @@ impl SpeechTab {
         ui.label(RichText::new("CAPITALS = louder. ê = e in \"emas\", é = e in \"enak\", ii and uu = longer.").weak());
     }
 
+    fn choice(&mut self, ui: &mut Ui) {
+        let mut on = !self.fixed;
+        ui.checkbox(&mut on, "Use the wording that works best for me").on_hover_text("Each type shows the line you are understood best with. Off: always the usual line. A line you made yours stays either way.");
+        self.fixed = !on;
+    }
+
+    /// How this line goes, and something else to say when it does not.
+    fn advice(&mut self, ui: &mut Ui, p: &Phrase, all: &[Phrase]) {
+        let Some(l) = self.tally.get(self.by(), &p.text).cloned() else { return };
+        ui.add_space(4.0);
+        let mut back = false;
+        ui.horizontal_wrapped(|ui| {
+            let (area, _) = ui.allocate_exact_size(Vec2::new(l.tries.len() as f32 * 13.0, 18.0), Sense::hover());
+            for (n, ok) in l.tries.iter().enumerate() {
+                let c = area.left_center() + Vec2::new(6.0 + n as f32 * 13.0, 0.0);
+                if *ok { ui.painter().circle_filled(c, 4.5, GREEN); } else { ui.painter().circle_stroke(c, 4.0, Stroke::new(1.5, ORANGE)); }
+            }
+            if l.clean() {
+                ui.colored_label(GREEN, if l.tries.len() == 1 { "Accepted at the first try. Use this one.".to_owned() } else { format!("Accepted {} times, never missed. Use this one.", l.tries.len()) });
+            } else {
+                ui.label(format!("Accepted {} of {}", l.good(), l.tries.len()));
+            }
+            back = self.before.as_ref().is_some_and(|b| b.0 == self.pick) && ui.small_button("Do not count the last one").on_hover_text("For a cough, another voice, or when you said something else").clicked();
+        });
+        if back {
+            if let Some((_, tally, done)) = self.before.take() {
+                self.tally = tally;
+                if !done {
+                    self.done.remove(&p.text);
+                }
+                (self.last, self.next_at) = (None, None);
+            }
+            return;
+        }
+        if !l.poor() {
+            return;
+        }
+        if let Some(i) = self.instead(all, self.pick) {
+            let text = &all[i].text;
+            let why = match self.badge(text) {
+                Some((b, _)) => format!("({b} for you)"),
+                None if self.done.contains(text) => "(accepted before)".into(),
+                None => "(not tried yet)".into(),
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(ORANGE, "This one keeps missing. Same answer:");
+                if ui.button(RichText::new(text).strong()).clicked() {
+                    self.go(Some(i));
+                }
+                ui.weak(why);
+            });
+        } else if words(&p.text).len() < 3 && self.engine == Engine::Game {
+            ui.colored_label(ORANGE, "Short, so there is little to recognise. The game also finds it inside a longer sentence: say something before or after it.");
+        }
+    }
+
+    /// What works for this player.
+    // report card. pls show ur parents
+    fn summary(&mut self, ui: &mut Ui, all: &[Phrase]) {
+        let by = self.by();
+        let (good, tries) = self.tally.all(by).fold((0, 0), |s, l| (s.0 + l.1.good(), s.1 + l.1.tries.len()));
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!("Heard by {}. It counts what you practise here, it cannot see your tries in the game.", if by == 'g' { "the game's recogniser" } else { "Windows speech" }));
+        });
+        ui.horizontal_wrapped(|ui| {
+            self.choice(ui);
+            if tries > 0 {
+                let text = if self.sure { "Click again to forget all of it" } else { "Start over" };
+                if ui.button(text).clicked() {
+                    if self.sure {
+                        self.tally.forget(by);
+                        self.before = None;
+                    }
+                    self.sure = !self.sure;
+                }
+            }
+        });
+        ui.separator();
+        if tries == 0 {
+            ui.add_space(8.0);
+            ui.heading("Nothing counted yet");
+            ui.label("Open a group above, turn on the microphone (F) and say the lines. Each try is counted here: what works at the first try, what keeps missing, and what to say instead.");
+            return;
+        }
+        // For each type the line to say, then what is still open.
+        let (mut use_, mut drop, mut open) = (Vec::new(), Vec::new(), Vec::new());
+        for (k, kind) in KINDS.iter().enumerate().filter(|k| k.1.useful()) {
+            let of: Vec<usize> = (0..all.len()).filter(|i| ask::of(&all[*i]) == Some(k)).collect();
+            let main: Vec<usize> = if kind.best.is_empty() { of } else { self.line(all, k).into_iter().collect() };
+            for i in main {
+                match self.tally.get(by, &all[i].text) {
+                    Some(l) if l.poor() => {}
+                    Some(l) if l.good() > 0 => use_.push((i, l.clean(), l.score())),
+                    _ => open.push(i),
+                }
+            }
+        }
+        use_.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.total_cmp(&a.2)));
+        for (text, l) in self.tally.all(by).filter(|l| l.1.poor()) {
+            if let Some(i) = all.iter().position(|p| p.text == text) {
+                drop.push((i, l.heard.clone(), self.instead(all, i)));
+            }
+        }
+        let hard: Vec<(String, u32, u32)> = self.tally.hard(by).into_iter().take(12).map(|w| (w.0.to_owned(), w.1, w.2)).collect();
+        let length = self.tally.by_length(by);
+        let mut to = None;
+        let blocks: Vec<u8> = [(0, true), (1, !drop.is_empty()), (2, !hard.is_empty()), (3, length.iter().filter(|l| l.1 > 2).count() > 1), (4, !open.is_empty())].into_iter().filter(|b| b.1).map(|b| b.0).collect();
+        egui::ScrollArea::vertical().id_salt("results").auto_shrink(false).show(ui, |ui| {
+            let cols = flow::columns(ui, 420.0, 3);
+            flow::flow(ui, "results", cols, blocks.len(), &mut |ui, n| flow::card(ui, |ui| {
+                let head = |ui: &mut Ui, text: &str, c: Color32| { ui.label(RichText::new(text).strong().size(16.0).color(c)); };
+                match blocks[n] {
+                    0 => {
+                        head(ui, "Say these", GREEN);
+                        ui.weak(format!("{good} of {tries} tries accepted"));
+                        if use_.is_empty() {
+                            ui.label("Nothing accepted yet.");
+                        }
+                        for (i, ..) in &use_ {
+                            self.result(ui, all, *i, &mut to);
+                        }
+                    }
+                    1 => {
+                        head(ui, "Say something else", ORANGE);
+                        for (i, heard, other) in &drop {
+                            self.result(ui, all, *i, &mut to);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add_space(14.0);
+                                ui.weak(if heard.is_empty() { "heard as nothing".to_owned() } else { format!("heard as \"{heard}\"") });
+                                if let Some(o) = other {
+                                    ui.label("say");
+                                    if ui.small_button(&all[*o].text).on_hover_text("Same answer from the ghost").clicked() {
+                                        to = Some(*o);
+                                    }
+                                    ui.weak(if self.worked(&all[*o].text) { "works for you" } else { "not tried yet" });
+                                } else {
+                                    ui.weak("no other wording, so practise it");
+                                }
+                            });
+                        }
+                    }
+                    2 => {
+                        head(ui, "Words that get lost", ORANGE);
+                        egui::Grid::new("lost words").num_columns(4).spacing([14.0, 4.0]).show(ui, |ui| {
+                            for (w, lost, said) in &hard {
+                                let x = word(w);
+                                ui.strong(w);
+                                ui.colored_label(BLUE, x.map_or("", |x| x.2));
+                                ui.weak(x.map_or(String::new(), |x| format!("/{}/", x.1)));
+                                ui.label(format!("lost {lost} of {said}"));
+                                ui.end_row();
+                            }
+                        });
+                    }
+                    3 => {
+                        head(ui, "Short or long?", BLUE);
+                        for (name, (ok, all)) in ["1 or 2 words", "3 or 4 words", "5 words and more"].into_iter().zip(length).filter(|l| l.1.1 > 0) {
+                            ui.horizontal(|ui| {
+                                ui.add_sized([120.0, 18.0], egui::Label::new(name).halign(egui::Align::Min));
+                                ui.add(egui::ProgressBar::new(ok as f32 / all as f32).desired_height(14.0).desired_width((ui.available_width() - 90.0).max(60.0)));
+                                ui.label(format!("{ok} of {all}"));
+                            });
+                        }
+                        ui.weak("From your own tries. The game takes a line inside a longer sentence too.");
+                    }
+                    _ => {
+                        head(ui, "Not tried yet", Color32::GRAY);
+                        ui.horizontal_wrapped(|ui| {
+                            for i in &open {
+                                if ui.small_button(&all[*i].text).on_hover_text(GROUPS[all[*i].group].0).clicked() {
+                                    to = Some(*i);
+                                }
+                            }
+                        });
+                    }
+                }
+            }));
+        });
+        if let Some(i) = to {
+            self.jump(all, i);
+        }
+    }
+
+    /// One line of the results: the phrase, what it is for, and how it went.
+    fn result(&self, ui: &mut Ui, all: &[Phrase], i: usize, to: &mut Option<usize>) {
+        let p = &all[i];
+        let (area, touch) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
+        if touch.hovered() {
+            ui.painter().rect_filled(area, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+        }
+        let mut end = area.right() - 4.0;
+        if let Some((text, c)) = self.badge(&p.text) {
+            end = ui.painter().text(egui::pos2(end, area.center().y), Align2::RIGHT_CENTER, text, FontId::proportional(12.5), c).left() - 12.0;
+        }
+        let r = ui.painter().text(area.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, &p.text, FontId::proportional(14.5), ui.visuals().strong_text_color());
+        let about = format!("{}{}", GROUPS[p.group].0, ask::of(p).map_or(String::new(), |k| format!(": {}", KINDS[k].name)));
+        let clip = egui::Rect::from_min_max(egui::pos2(r.right() + 10.0, area.top()), egui::pos2(end, area.bottom()));
+        ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())).text(clip.left_center(), Align2::LEFT_CENTER, about, FontId::proportional(12.0), ui.visuals().weak_text_color());
+        if touch.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Practise it").clicked() {
+            *to = Some(i);
+        }
+    }
+
     fn mic_settings(&mut self, ui: &mut Ui, all: &[Phrase], data: &Path) {
         let ctx = ui.ctx().clone();
         ui.checkbox(&mut self.auto, "Go to the next line when this one is accepted");
+        self.choice(ui);
         egui::CollapsingHeader::new("Microphone settings").id_salt("mic settings").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Understood by");
@@ -1056,8 +1362,39 @@ mod tests {
         let t = SpeechTab::load(String::new(), "2/Age\tWhat is your age");
         assert_eq!(t.line(&all, k), Some(1));
         assert_eq!(t.lines(), "2/Age\tWhat is your age\nauto\ttrue");
+        // What this player is understood with takes over, unless told not to.
+        let mut t = SpeechTab::load(String::new(), "log\tg\t11\t\tWhat is your age");
+        assert_eq!(t.line(&all, k), Some(1));
+        t.fixed = true;
+        assert_eq!(t.line(&all, k), Some(0));
+        // A line that keeps missing leads to another wording.
+        let t = SpeechTab::load(String::new(), "log\tg\t000\thow all are you\tHow old are you");
+        assert_eq!(t.instead(&all, 0), Some(1));
+        assert_eq!(t.line(&all, k), Some(0));
         let t = SpeechTab::load(String::new(), "+\tGoodbye\nauto\tfalse");
         assert!(t.done.contains("Goodbye") && !t.auto);
+    }
+
+    #[test]
+    fn who_gets_the_try() {
+        let p = |t: &str| Phrase { group: 1, key: format!("Q_{t}"), text: t.into() };
+        let all = [p("Where are you"), p("How old are you"), p("Give us a sign"), p("Are you here")];
+        let mut t = SpeechTab::default();
+        let hear = |t: &mut SpeechTab, text: &str| {
+            t.last = Some(Try { phrase: Some((text.into(), 0.9, vec![])), free: Some(String::new()), ..Default::default() });
+            t.judge(&all);
+        };
+        hear(&mut t, "huh");
+        assert!(t.tally.get('g', "Where are you").is_none());
+        // Meant for another line.
+        hear(&mut t, "give us a sign");
+        assert!(t.tally.get('g', "Where are you").is_none() && t.tally.get('g', "Give us a sign").unwrap().clean());
+        // Misheard.
+        hear(&mut t, "are you here");
+        hear(&mut t, "where a you");
+        assert_eq!(t.tally.get('g', "Where are you").unwrap().tries, [false, false]);
+        assert_eq!(t.instead(&all, 0), Some(2));
+        assert_eq!(t.line(&all, ask::of(&all[0]).unwrap()), Some(2));
     }
 
     #[test]

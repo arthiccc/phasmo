@@ -24,6 +24,7 @@ mod plain;
 mod rules;
 mod sound;
 mod speech;
+mod tally;
 mod tabs;
 mod unity;
 mod voice;
