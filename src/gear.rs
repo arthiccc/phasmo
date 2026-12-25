@@ -607,6 +607,9 @@ impl Default for StoreTab {
 }
 
 impl StoreTab {
+    pub fn jump(&mut self, item: usize) {
+        (self.picked, self.find) = (item, String::new());
+    }
     pub fn show(&mut self, ui: &mut Ui, g: &Game, level: &mut i32, album: &mut Album, voices: &mut Voices, pill: i32) {
         if let Err(e) = &g.store {
             ui.label(format!("The store could not be read: {e}"));

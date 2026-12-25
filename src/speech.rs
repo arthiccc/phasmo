@@ -381,6 +381,17 @@ impl SpeechTab {
         me
     }
 
+    /// Shows one phrase, also when its type is folded away.
+    pub fn jump(&mut self, all: &[Phrase], n: usize) {
+        self.find.clear();
+        self.group = all[n].group;
+        if let Some(k) = ask::of(&all[n]) {
+            self.poor |= !KINDS[k].useful();
+            self.unfolded.insert(k);
+        }
+        self.go(Some(n));
+    }
+
     /// The player's own choices and progress, to be saved.
     pub fn lines(&self) -> String {
         let mine = self.mine.iter().map(|(k, t)| format!("{k}\t{t}"));

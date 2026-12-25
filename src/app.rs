@@ -1,4 +1,5 @@
 use crate::find;
+use crate::seek::{self, Go, Seek};
 use crate::game::{self, Evidence, Game};
 use crate::plain;
 use crate::rules::{self, Mark};
@@ -119,7 +120,8 @@ const HELP: [(&str, &[(&str, &str)]); 6] = [
         ("Ctrl+A / Ctrl+D", "previous / next map"),
         ("Ctrl+S / Ctrl+W", "easier / harder difficulty"),
         ("A", "undo, also after a reset"),
-        ("X", "search: name, speed, sanity, evidence, clue"),
+        ("Ctrl+F", "search everything. Up, Down and Enter pick"),
+        ("X", "search ghosts: name, speed, sanity, evidence, clue"),
         ("C", "small window on top"),
         ("Esc", "clear the search, open or close this"),
         ("Ctrl + / Ctrl -", "bigger / smaller text"),
@@ -225,6 +227,8 @@ pub struct App {
     /// Ghosts the user ruled out by hand.
     excluded: Vec<i32>,
     search: String,
+    /// The search over everything, in the top bar.
+    seek: Seek,
     focus_search: bool,
     sort: Sort,
     help: bool,
@@ -368,6 +372,7 @@ impl App {
             hunt_sanity: None,
             selected: None,
             excluded: Vec::new(),
+            seek: Seek::default(),
             search: String::new(),
             focus_search: false,
             sort: Sort::Name,
@@ -464,6 +469,7 @@ impl App {
                     Ok(g) => {
                         self.difficulty = self.difficulty.min(g.difficulties.len() - 1);
                         self.map = self.map.min(g.maps.len() - 1);
+                        self.seek.forget();
                         State::Ready(g)
                     }
                     Err(e) => State::Failed(e),
@@ -531,6 +537,13 @@ impl App {
     fn shortcuts(&mut self, ctx: &egui::Context, g: &Game) {
         let typing = ctx.text_edit_focused();
         if self.tab == Tab::Collect && ctx.input(|i| i.key_pressed(Key::Escape)) && self.collect.close() {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && self.seek.close() {
+            return;
+        }
+        if !self.compact && ctx.input(|i| i.modifiers.command && !i.modifiers.alt && i.key_pressed(Key::F)) {
+            self.seek.ask(None);
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -608,6 +621,50 @@ impl App {
                 Key::C if !repeat => self.set_compact(ctx, !self.compact),
                 _ => {}
             }
+        }
+    }
+
+    /// Opens what a search found.
+    fn go(&mut self, ctx: &egui::Context, g: &Game, to: Go) {
+        match to {
+            Go::Ghost(id) => {
+                self.tab = Tab::Ghosts;
+                self.selected = Some(id);
+                // The tab itself says why a ghost that is out is not in the list.
+                let here = self.remaining(g).iter().any(|x| x.id == id);
+                self.search = g.ghosts.iter().find(|x| x.id == id && !here).map_or(String::new(), |x| x.name.clone());
+            }
+            Go::Evidence(e) => {
+                self.tab = Tab::Ghosts;
+                self.search = e.name().to_owned();
+            }
+            Go::Item(n) => {
+                self.tab = Tab::Store;
+                self.store.jump(n);
+            }
+            Go::Objective => self.tab = Tab::Board,
+            Go::Map(n) => (self.tab, self.map) = (Tab::Map, n),
+            Go::Difficulty(n) => self.difficulty = n,
+            Go::Guide(page, team, line) => {
+                self.tab = Tab::Guide;
+                self.guide.jump(page, team);
+                seek::point(ctx, &line);
+            }
+            Go::Media(n, kind) => {
+                self.tab = Tab::Media;
+                self.media.jump(kind);
+                seek::point(ctx, &g.media[n].name);
+            }
+            Go::Phrase(n) => {
+                self.tab = Tab::Speech;
+                self.speech.jump(&g.phrases, n);
+            }
+            Go::Collect(set, name) => {
+                self.tab = Tab::Collect;
+                self.collect.jump(set, name);
+            }
+            Go::Tab(n) => self.tab = TABS[n].0,
+            Go::Keys => self.help = true,
         }
     }
 
@@ -972,6 +1029,9 @@ impl App {
                 return;
             }
             ui.colored_label(AMBER, if left == 0 { "Nothing fits. Check the evidence and the difficulty." } else { "Nothing found. Try a name (typos are fine), a speed like 2.5, a sanity like 60%, an evidence like orb, or a clue like salt." });
+            if left > 0 && ui.button(format!("Search everything for \"{}\"  (Ctrl+F)", self.search.trim())).clicked() {
+                self.seek.ask(Some(self.search.trim()));
+            }
             return;
         }
         // The page on the right always shows a ghost.
@@ -1325,6 +1385,9 @@ impl App {
             if ui.button("Shortcuts (Esc)").clicked() {
                 self.help = !self.help;
             }
+            if !self.compact && matches!(self.state, State::Ready(_)) {
+                self.seek.bar(ui);
+            }
             if !self.hotkeys_ok {
                 ui.colored_label(AMBER, "Some hotkeys are taken by another program, the rest work.");
             }
@@ -1442,6 +1505,13 @@ impl eframe::App for App {
                     }
                 }
             });
+        }
+        if !self.compact {
+            let keys: Vec<(&str, &str)> = HELP.iter().flat_map(|h| h.1.iter().copied()).collect();
+            let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
+            if let Some(to) = self.seek.show(ui.ctx(), &g, factor, &keys, &TABS.map(|t| t.1)) {
+                self.go(ui.ctx(), &g, to);
+            }
         }
         self.help_window(ui.ctx());
         self.track(ui.input(|i| i.pointer.any_down()));

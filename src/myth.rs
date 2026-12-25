@@ -69,7 +69,7 @@ pub fn line(ui: &mut Ui, x: &Myth) {
         False => ("FALSE", Color32::from_rgb(235, 90, 80)),
         Partly => ("PARTLY", Color32::from_rgb(240, 185, 80)),
     };
-    ui.horizontal_top(|ui| {
+    let r = ui.horizontal_top(|ui| {
         let (tag, _) = ui.allocate_exact_size(vec2(58.0, 20.0), Sense::hover());
         ui.painter().rect_filled(tag, 4.0, c.gamma_multiply(0.18));
         ui.painter().text(tag.center(), Align2::CENTER_CENTER, word, FontId::proportional(12.5), c);
@@ -77,7 +77,8 @@ pub fn line(ui: &mut Ui, x: &Myth) {
             ui.label(RichText::new(x.claim).strong());
             ui.label(x.why);
         });
-    });
+    }).response;
+    crate::seek::glow(ui, x.claim, r.rect);
 }
 
 pub fn about(ghost: i32) -> bool {

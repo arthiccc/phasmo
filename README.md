@@ -30,7 +30,8 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **store:** big pics of all 3 tiers, what each item is for in easy words, little moving drawings of how it works, the real sounds (EMF beeps, Spirit Box answers, ghost voices). type ur level to see what's next
 - **pics of the clues:** Obake's six finger prints next to normal ones, example photos of the evidence. from ur game files, nothing extra to download
 - **careful:** clues that are luck say so. six fingers is only 1 in 6 prints
-- **search:** type whatever u know. `wrath` finds Wraith, `2.5` or `>2` = speed, `60%` = who hunts that early, `orb dots` or `box no emf` = evidence, `salt` or `candle` = clue. mix them, typos are ok, best match first
+- **search everything:** `Ctrl+F`, the box at the top. ghosts, items, objectives, maps, team guide, myths, speech, media, collection, shortcuts. `silent` finds Myling, `gwb` = Ghost Writing Book, `crucfix` still works. up / down / enter to open, and it points at the line it found
+- **ghost search:** type whatever u know. `wrath` finds Wraith, `2.5` or `>2` = speed, `60%` = who hunts that early, `orb dots` or `box no emf` = evidence, `salt` or `candle` = clue. mix them, typos are ok, best match first
 - **hunt sanity:** it hunted at 65%? everything that can't is gone
 - **maps:** the game's own maps, floor by floor, w/ every possible breaker + cursed item spot, hiding spots, closets, keys, sinks, light switches, room names. restricted contracts too
 - **where to put stuff:** the best D.O.T.S, tripod, book + crucifix spot for every room + hallway. it plays out how the ghost walks, w/ the game's own movement rules, real walls, furniture and item ranges, and shows how often each spot catches it. D.O.T.S on walls or on the floor, plus one spot that covers two rooms when there is one
@@ -83,7 +84,8 @@ the F keys also work while u hold shift to run. they dont clash w/ the game's de
 | `Shift+A` `Shift+D` on the map | tier, then d.o.t.s 3 on the floor |
 | `Ctrl+A` `Ctrl+D` | previous / next map |
 | `Ctrl+S` `Ctrl+W` | easier / harder difficulty |
-| `X` | search names, speed, evidence, clues. enter picks the first |
+| `Ctrl+F` | search everything |
+| `X` | search ghosts: names, speed, evidence, clues. enter picks the first |
 | `C` | small window on top |
 | `W` `S` `F` `R` on speech | pick a line, mic on/off, hear it |
 | `Esc` | close the large picture, clear the search, or show the shortcuts |

@@ -283,6 +283,10 @@ impl CollectTab {
         self.have.iter().cloned().collect::<Vec<_>>().join("\n")
     }
 
+    pub fn jump(&mut self, set: usize, name: String) {
+        (self.set, self.find, self.missing, self.always) = (set, name, false, false);
+    }
+
     /// Closes the large picture. Returns whether there was one.
     pub fn close(&mut self) -> bool {
         self.open.take().is_some()

@@ -10,6 +10,7 @@ mod dump;
 #[cfg(windows)]
 mod ear;
 mod find;
+mod seek;
 mod flow;
 mod game;
 mod gear;

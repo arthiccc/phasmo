@@ -4,7 +4,7 @@ use crate::game::{Evidence, Ghost};
 use crate::{plain, rules};
 
 /// Lower case, letters and digits only.
-fn squash(s: &str) -> String {
+pub fn squash(s: &str) -> String {
     s.chars().flat_map(char::to_lowercase).filter(|c| c.is_alphanumeric()).collect()
 }
 
@@ -38,13 +38,13 @@ fn score(q: &str, name: &str) -> Option<u32> {
 
 /// Typos that are let through.
 // how drunk is this typo allowed to be
-fn slips(len: usize) -> u32 {
+pub fn slips(len: usize) -> u32 {
     if len >= 8 { 2 } else { 1 }
 }
 
 /// Fewest edits between two words. A swapped pair counts as one.
 // levenshtein died so u could type "bnashee"
-fn distance(a: &str, b: &str) -> u32 {
+pub fn distance(a: &str, b: &str) -> u32 {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut before = vec![];
     let mut prev: Vec<u32> = (0..=b.len() as u32).collect();
@@ -151,6 +151,11 @@ impl Ask {
 fn known(word: &str) -> Option<Ask> {
     let q = squash(word);
     number(word).or_else(|| WORDS.iter().find(|w| w.0 == q).map(|w| w.1))
+}
+
+/// Whether it asks for a speed, a sanity or an evidence.
+pub fn asks(query: &str) -> bool {
+    query.contains(['>', '<']) || known(query.trim()).is_some() || query.split_whitespace().any(|w| known(w).is_some())
 }
 
 /// Everything written about a ghost, as words.

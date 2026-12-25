@@ -533,6 +533,9 @@ pub fn reward(unique: i32, duplicate: i32, shots: i32, tier: i32) -> i32 {
 }
 
 impl MediaTab {
+    pub fn jump(&mut self, kind: usize) {
+        self.kind = kind;
+    }
     pub fn clear(&mut self) {
         self.taken.clear();
     }
@@ -572,7 +575,8 @@ impl MediaTab {
                         for i in part {
                             let m = &g.media[*i];
                             let n = self.taken.entry((*i, bit)).or_insert(0);
-                            ui.label(&m.name);
+                            let r = ui.label(&m.name);
+                            crate::seek::glow(ui, &m.name, r.rect);
                             ui.label(format!("${}", m.unique + self.tier));
                             ui.label(format!("${}", m.duplicate + self.tier));
                             ui.horizontal(|ui| {
@@ -685,7 +689,7 @@ fn find_section<'a>(guide: &'a str, title: &str) -> &'a str {
 
 /// One point of a list. A name in bold at its start stays bold.
 pub fn bullet(ui: &mut Ui, text: &str) {
-    ui.horizontal_top(|ui| {
+    let r = ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.label("\u{2022}");
         let font = egui::TextStyle::Body.resolve(ui.style());
@@ -694,7 +698,8 @@ pub fn bullet(ui: &mut Ui, text: &str) {
         job.append(name, 0.0, egui::TextFormat::simple(font.clone(), ui.visuals().strong_text_color()));
         job.append(rest, 0.0, egui::TextFormat::simple(font, ui.visuals().text_color()));
         ui.add(egui::Label::new(job).wrap());
-    });
+    }).response;
+    crate::seek::glow(ui, text, r.rect);
 }
 
 /// Draws the bits of markdown the guide uses: bold lines, lists and one kind of table.
@@ -813,6 +818,7 @@ const fn topic(group: &'static str, section: &'static str, name: &'static str, a
 /// The first page follows the team size and the last one is made of checked claims, so those two have no section.
 const PLAN: &str = "";
 const MYTHS: &str = "?";
+pub const MYTH_PAGE: usize = 9;
 const TOPICS: [Topic; 10] = [
     topic("Your game", PLAN, "My plan", "What to carry and who does what"),
     topic("Your game", "Objectives fast", "Objectives fast", "Finish them in the best order"),
@@ -872,6 +878,33 @@ fn text_card(ui: &mut Ui, head: &str, body: &str, salt: &str) {
     });
 }
 
+/// Every page: its number, name and what it answers.
+pub fn pages() -> impl Iterator<Item = (usize, &'static str, &'static str)> {
+    TOPICS.iter().enumerate().map(|(n, t)| (n, t.name, t.about))
+}
+
+/// Every point of the guide: page, team size if it is about one, where it stands, and the text.
+pub fn lines() -> Vec<(usize, Option<usize>, String, String)> {
+    let mut out = Vec::new();
+    for (n, t) in TOPICS.iter().enumerate().filter(|t| t.1.section != MYTHS) {
+        let parts = if t.section == PLAN { TEAMS.iter().enumerate().map(|(i, s)| (Some(i), *s)).collect() } else { vec![(None, t.section)] };
+        for (team, name) in parts {
+            for (head, body) in blocks(section(name)) {
+                let place = if team.is_some() { format!("{}, {name}", t.name) } else { t.name.to_owned() };
+                let place = if head.is_empty() { place } else { format!("{place}: {head}") };
+                for l in body.lines().filter(|l| !l.trim().is_empty() && !l.starts_with("|--")) {
+                    let text = match l.strip_prefix('|') {
+                        Some(row) => row.trim_end_matches('|').split('|').map(str::trim).collect::<Vec<_>>().join(", "),
+                        None => l.strip_prefix("- ").unwrap_or(l).to_owned(),
+                    };
+                    out.push((n, team, place.clone(), text));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The lines with all of these words, and the page they are on.
 fn hits(find: &str, team: usize) -> Vec<(usize, &'static str)> {
     let words: Vec<String> = find.to_lowercase().split_whitespace().map(str::to_owned).collect();
@@ -896,6 +929,11 @@ impl GuideTab {
     pub fn go(&mut self, by: isize) {
         self.find.clear();
         self.open((self.topic as isize + by).clamp(0, TOPICS.len() as isize - 1) as usize);
+    }
+    pub fn jump(&mut self, page: usize, team: Option<usize>) {
+        (self.find, self.answer) = (String::new(), None);
+        self.team = team.unwrap_or(self.team);
+        self.open(page);
     }
     pub fn size(&mut self, by: isize) {
         self.team = (self.team as isize + by).rem_euclid(TEAMS.len() as isize) as usize;
@@ -1155,6 +1193,8 @@ mod tests {
         for head in GUIDE.split("\n## ").skip(1).filter_map(|s| s.lines().next()) {
             assert!(TEAMS.contains(&head) || TOPICS.iter().any(|t| t.section == head), "{head}");
         }
+        assert_eq!(TOPICS[MYTH_PAGE].section, MYTHS);
+        assert!(lines().len() > 100);
         assert_eq!(blocks("before\n**One**\n- a\n**Two**\n- b\n"), [("", "before\n".to_owned()), ("One", "- a\n".to_owned()), ("Two", "- b\n".to_owned())]);
         assert!(hits("Crucifix walls", 0).len() > 1);
         assert!(hits("qqqq", 0).is_empty());
