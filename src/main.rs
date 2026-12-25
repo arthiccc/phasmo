@@ -3,6 +3,7 @@
 mod app;
 mod art;
 mod ask;
+mod clue;
 mod collect;
 mod demo;
 mod dump;
@@ -14,6 +15,7 @@ mod gear;
 mod haunt;
 mod items;
 mod level;
+mod myth;
 mod photo;
 mod place;
 mod plain;

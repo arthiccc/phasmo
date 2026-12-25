@@ -1,8 +1,9 @@
 //! The map, media and random pick pages.
 use crate::game::{Difficulty, Game, Map};
 use crate::rules;
-use crate::gear::{self, Board};
-use crate::photo::Album;
+use crate::gear;
+use crate::{demo, haunt};
+use crate::photo::{Album, Key};
 use crate::level::{self, Floor, Kind, Picture, Room, Sprite, View};
 use crate::place::{self, Pick, Shared, Tool};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
@@ -700,13 +701,87 @@ fn markdown(ui: &mut Ui, text: &str, salt: &str) {
     }
 }
 
+/// What to carry on each walk: a title, then who takes what.
+type Walk = (&'static str, &'static [(&'static str, [&'static str; 3])]);
+const BAGS: [&[Walk]; 4] = [
+    &[
+        ("Trip 1", &[("You", ["EMF Reader", "D.O.T.S. Projector", "Ghost Writing Book"])]),
+        ("Trip 2", &[("You", ["Spirit Box", "UV Light", "Thermometer"])]),
+        ("Trip 3, only if you stay", &[("You", ["Incense", "Igniter", "Crucifix"])]),
+    ],
+    &[
+        ("Trip 1", &[("Player 1", ["EMF Reader", "D.O.T.S. Projector", "Ghost Writing Book"]), ("Player 2", ["Spirit Box", "UV Light", "Thermometer"])]),
+        ("Trip 2", &[("Player 2", ["Incense", "Igniter", "Crucifix"])]),
+    ],
+    &[
+        ("One trip", &[("Player 1, finder", ["EMF Reader", "Thermometer", "Spirit Box"]), ("Player 2, placer", ["D.O.T.S. Projector", "Ghost Writing Book", "Video Camera"]), ("Player 3, guard", ["UV Light", "Incense", "Igniter"])]),
+        ("Trip 2, for money", &[("Player 3", ["Crucifix", "Salt", "Photo Camera"])]),
+    ],
+    &[
+        ("One trip", &[("Player 1, finder", ["EMF Reader", "Thermometer", "Spirit Box"]), ("Player 2, placer", ["D.O.T.S. Projector", "Ghost Writing Book", "Video Camera"]),
+            ("Player 3, guard", ["Crucifix", "Incense", "Igniter"]), ("Player 4, extra", ["UV Light", "D.O.T.S. Projector", "Photo Camera"])]),
+    ],
+];
+
+/// The three things in each player's hands, with the game's pictures.
+fn bags(ui: &mut Ui, g: &Game, album: &mut Album, team: usize) {
+    let store = g.store.as_ref().ok();
+    for (title, players) in BAGS[team.min(3)] {
+        ui.add_space(6.0);
+        ui.label(RichText::new(*title).strong().color(Color32::from_rgb(230, 180, 90)));
+        ui.horizontal_wrapped(|ui| {
+            for (who, items) in *players {
+                let (area, _) = ui.allocate_exact_size(Vec2::new(272.0, 104.0), Sense::hover());
+                ui.painter().rect_filled(area, 6.0, ui.visuals().faint_bg_color);
+                ui.painter().text(area.min + Vec2::new(10.0, 12.0), Align2::LEFT_CENTER, who, FontId::proportional(14.0), ui.visuals().strong_text_color());
+                for (i, item) in items.iter().enumerate() {
+                    let slot = Rect::from_min_size(area.min + Vec2::new(6.0 + 88.0 * i as f32, 24.0), Vec2::new(84.0, 58.0));
+                    ui.painter().rect_filled(slot, 4.0, Color32::BLACK);
+                    if let Some(icon) = store.and_then(|s| s.iter().find(|x| x.name == *item)).and_then(|x| x.tiers.first()).and_then(|t| t.icon.clone()) {
+                        album.icon(ui, &g.data, &Key::Icon(icon), slot.shrink(3.0));
+                    }
+                    let short = item.replace(" Projector", "").replace("Ghost ", "").replace(" Reader", "");
+                    ui.painter().text(slot.center_bottom() + Vec2::new(0.0, 11.0), Align2::CENTER_CENTER, short, FontId::proportional(11.5), ui.visuals().text_color());
+                }
+            }
+        });
+    }
+}
+
+/// Moving drawings that belong to a section, two in a row when they fit.
+fn drawings(ui: &mut Ui, title: &str) {
+    let items: &[(&str, usize)] = match title {
+        "Placement" => &[("D.O.T.S. Projector", 0), ("D.O.T.S. Projector", 1), ("D.O.T.S. Projector", 2), ("Crucifix", 1)],
+        "Objectives fast" => &[("Motion Sensor", 1), ("Parabolic Microphone", 1), ("Salt", 0), ("Incense", 1)],
+        "How the ghost decides" => &[("EMF Reader", 1), ("Spirit Box", 1), ("Thermometer", 1)],
+        "Everyone" => &[("Sanity Medication", 0), ("Firelight", 1)],
+        _ => &[],
+    };
+    let wide = if ui.available_width() > 640.0 { (ui.available_width() - 12.0) / 2.0 } else { ui.available_width() };
+    let size = Vec2::new(wide, 180.0);
+    let ghosts = haunt::for_section(title);
+    ui.horizontal_wrapped(|ui| {
+        for n in 0..items.len() + ghosts.len() {
+            ui.allocate_ui(Vec2::new(wide, 222.0), |ui| ui.vertical(|ui| {
+                ui.set_width(wide);
+                ui.set_min_height(222.0);
+                let says = match items.get(n) {
+                    Some((item, tier)) => demo::show(ui, item, *tier, &demo::Look { emf: 5, pill: 30 }, size),
+                    None => haunt::show(ui, ghosts[n - items.len()], size),
+                };
+                ui.label(RichText::new(says).size(13.0));
+            }));
+        }
+    });
+}
+
 #[derive(Default)]
 pub struct GuideTab {
     team: usize,
 }
 
 impl GuideTab {
-    pub fn show(&mut self, ui: &mut Ui, map: &Map, d: &Difficulty, blood_moon: bool, picked: &[(i32, bool)], board: &Board) {
+    pub fn show(&mut self, ui: &mut Ui, g: &Game, album: &mut Album, map: &Map, d: &Difficulty, blood_moon: bool, picked: &[(i32, bool)]) {
         ui.horizontal_wrapped(|ui| {
             for (i, name) in TEAMS.into_iter().enumerate() {
                 ui.selectable_value(&mut self.team, i, RichText::new(name).size(15.0));
@@ -728,7 +803,7 @@ impl GuideTab {
             // Long lines are hard to follow.
             ui.set_max_width(ui.available_width().min(860.0));
             // The objectives of this contract, spread over the team.
-            let plan = gear::fast_plan(picked, board, self.team);
+            let plan = gear::fast_plan(picked, &g.board, self.team);
             if !plan.is_empty() {
                 egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(6.0).inner_margin(12.0).show(ui, |ui| {
                     ui.label(RichText::new("Your objectives, fastest order").strong().size(16.0));
@@ -747,12 +822,24 @@ impl GuideTab {
             } else if picked.is_empty() {
                 ui.weak("Pick your 3 objectives on the Objectives tab, and their fastest order shows up here.");
             }
+            let wide = ui.available_width().min(620.0);
+            let says = haunt::plan(ui, self.team, Vec2::new(wide, 220.0));
+            ui.label(RichText::new(says).strong());
+            bags(ui, g, album, self.team);
             markdown(ui, section(TEAMS[self.team]), "team");
             for title in ["Objectives fast", "Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"] {
                 ui.add_space(10.0);
                 egui::CollapsingHeader::new(RichText::new(title).strong().size(16.0)).default_open(false)
-                    .show(ui, |ui| markdown(ui, section(title), title));
+                    .show(ui, |ui| {
+                        drawings(ui, title);
+                        markdown(ui, section(title), title);
+                    });
             }
+            ui.add_space(10.0);
+            egui::CollapsingHeader::new(RichText::new("True or false?").strong().size(16.0)).default_open(true).show(ui, |ui| {
+                ui.weak("Things players often say, checked in the game's code.");
+                crate::myth::show(ui, None);
+            });
             ui.add_space(8.0);
             ui.weak("\"What the game does\" is read from the game files. \"What to do\" is advice built on it, not tested in matches.");
         });

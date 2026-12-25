@@ -1,0 +1,69 @@
+//! Things players often say, checked against the game's code.
+use eframe::egui::{Color32, RichText, Ui};
+
+use crate::rules::id;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answer {
+    True,
+    False,
+    Partly,
+}
+
+pub struct Myth {
+    /// The ghosts whose page shows it.
+    pub ghosts: &'static [i32],
+    pub claim: &'static str,
+    pub answer: Answer,
+    pub why: &'static str,
+}
+
+use Answer::{False, Partly, True};
+
+const fn m(ghosts: &'static [i32], claim: &'static str, answer: Answer, why: &'static str) -> Myth {
+    Myth { ghosts, claim, answer, why }
+}
+
+pub const ALL: &[Myth] = &[
+    m(&[id::DEOGEN, id::ONI, id::PHANTOM], "The Deogen blinks like a normal ghost.", False, "You see it about 55% of a hunt. A normal ghost 31%, an Oni 77%, a Phantom 12%."),
+    m(&[id::YUREI], "A door that clicks is a Yurei.", False, "Every door clicks when it falls shut, also when you close it."),
+    m(&[id::YUREI], "Only a Yurei can slam a door.", False, "Others slam doors too, when nobody stands next to them. But only the Yurei takes 15% sanity with it."),
+    m(&[id::YUREI], "A door that shuts all the way in a hunt is a Yurei.", True, "In a hunt only the Yurei moves doors all the way."),
+    m(&[id::WRAITH], "No glowing step after salt means Wraith.", False, "Only ghosts with Ultraviolet leave glowing steps. Look at the salt pile: stepped flat or not."),
+    m(&[id::WRAITH, id::GALLU], "Salt that stays untouched means Wraith.", Partly, "An angry Gallu does not touch it either. Make sure the ghost really walked there."),
+    m(&[id::OBAKE], "Only five fingers, so it is not an Obake.", False, "Only 1 in 6 of its prints has six."),
+    m(&[id::OBAKE], "No prints, so it does not have Ultraviolet.", Partly, "The Obake leaves nothing 1 in 4 times. On Apocalypse III that goes for every ghost."),
+    m(&[id::BANSHEE], "No scream yet, so it is not a Banshee.", False, "Only 1 in 3 of its sounds is the scream."),
+    m(&[id::MARE], "A ghost that turns lights off is a Mare.", False, "They all do. Only turning one on says something: then it is not a Mare."),
+    m(&[id::JINN], "The ghost turned the breaker off, so it is not a Jinn.", True, "The Jinn never turns it off itself."),
+    m(&[id::HANTU], "The ghost turned the breaker on, so it is not a Hantu.", True, "The Hantu never turns it on."),
+    m(&[id::DEMON, id::THAYE, id::YOKAI, id::RAIJU, id::DAYAN, id::OBAMBO, id::ONRYO], "An early hunt is always a Demon.", False, "Yokai can hunt at 80%, Thaye at 75%, Raiju, Dayan and Obambo at 65%, and an Onryo at any sanity after its third flame."),
+    m(&[id::MYLING], "A Myling is silent.", False, "You hear it, but only up to 12 m. Others up to 20 m."),
+    m(&[id::MOROI], "The Moroi curse comes from standing close to it.", False, "It comes from hearing it: Spirit Box, parabolic microphone or sound recorder. Pills take the curse away."),
+    m(&[id::DEOGEN], "You can hide from a Deogen.", False, "It always knows where you are."),
+    m(&[id::MIMIC], "Ghost Orb means the ghost has Ghost Orb as evidence.", Partly, "The Mimic always shows it on top of its real three."),
+    m(&[], "Three small EMF readings, so there is no EMF 5.", False, "Each touch is a 5 only 1 in 3 times. Three misses in a row happen 3 in 10 times."),
+    m(&[], "You can ask the Spirit Box \"Who are you\".", False, "Who, name and gender questions never get an answer. Ask \"Where are you\"."),
+    m(&[], "Walls block a crucifix.", False, "It only looks at the distance: 3, 4 or 5 m by tier."),
+    m(&[], "Below 50% sanity it hunts right away.", False, "Each time it decides, it is only a 1 in 10 chance. 25 points lower it is 1 in 6."),
+];
+
+/// The lines about these ghosts, or all of them.
+pub fn show(ui: &mut Ui, ghost: Option<i32>) {
+    for x in ALL.iter().filter(|x| ghost.is_none_or(|g| x.ghosts.contains(&g))) {
+        let (word, c) = match x.answer {
+            True => ("TRUE", Color32::from_rgb(90, 225, 120)),
+            False => ("FALSE", Color32::from_rgb(235, 90, 80)),
+            Partly => ("PARTLY", Color32::from_rgb(240, 185, 80)),
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(word).strong().color(c));
+            ui.label(RichText::new(x.claim).strong());
+            ui.label(x.why);
+        });
+    }
+}
+
+pub fn about(ghost: i32) -> bool {
+    ALL.iter().any(|x| x.ghosts.contains(&ghost))
+}

@@ -22,18 +22,8 @@ pub enum Key {
     Print(&'static str),
     Photo(&'static str),
     Icon(Sprite),
-}
-
-/// The example photo from the game's training board.
-pub fn example(e: Evidence) -> Option<Key> {
-    Some(Key::Photo(match e {
-        Evidence::Emf => "EMF 5",
-        Evidence::Ultraviolet => "UV 1",
-        Evidence::Orb => "Orbs 1",
-        Evidence::Freezing => "Freezing 1",
-        Evidence::Dots => "Dots 1",
-        Evidence::SpiritBox | Evidence::Writing => return None,
-    }))
+    /// A writing book the ghost wrote in: tier from 0, and which page.
+    Book(usize, usize),
 }
 
 /// Pictures that tell a ghost apart, next to the ordinary ones.
@@ -42,8 +32,8 @@ pub fn of(ghost: i32) -> &'static [(&'static str, &'static str)] {
         id::OBAKE => &[
             ("Hand Print 1", "normal hand"), ("Hand Print Obake", "Obake only"),
             ("Small Fingerprint", "normal finger"), ("Small Fingerprint Obake", "Obake only"),
+            ("Multi Fingerprints 1", "normal, on keyboards"), ("Multi Fingerprints Obake", "Obake only"),
         ],
-        id::WRAITH | id::GALLU => &[("Foot print 1", "what other ghosts leave after salt")],
         _ => &[],
     }
 }
@@ -91,6 +81,7 @@ impl Files {
             Key::Print(n) => self.named(n).map(glow),
             Key::Photo(n) => self.named(n),
             Key::Icon(s) => self.icons.sprite(s, 420),
+            Key::Book(tier, page) => self.icons.book(*tier, *page),
         }
     }
 }
@@ -211,10 +202,11 @@ impl Album {
 /// Tries every clue picture, for the `check` command.
 pub fn check(data: &Path) {
     let mut files = Files { data: data.to_owned(), clues: Vec::new(), icons: Reader::new(data) };
-    let photos = Evidence::ALL.into_iter().filter_map(example);
+    let photos = Evidence::ALL.into_iter().flat_map(crate::clue::pictures).map(|p| p.0);
+    let books = (0..3).flat_map(|t| (0..crate::art::BOOKS[t].1).map(move |n| Key::Book(t, n)));
     let lights = ["DOTS 1 Cookie_NOMIPSTREAMING", "DOTS 2 Cookie_NOMIPSTREAMING", "DOTS 3 Cookie_NOMIPSTREAMING"].map(Key::Print);
-    let prints = [id::OBAKE, id::WRAITH].into_iter().flat_map(of).map(|p| Key::Print(p.0));
-    for key in photos.chain(prints).chain(lights) {
+    let prints = of(id::OBAKE).iter().map(|p| Key::Print(p.0));
+    for key in photos.chain(prints).chain(lights).chain(books) {
         match files.get(&key) {
             Ok(p) => println!("{key:?}: {:?}", p.size),
             Err(e) => println!("{key:?}: failed: {e}"),

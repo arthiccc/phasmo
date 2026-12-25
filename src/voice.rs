@@ -50,7 +50,7 @@ pub fn of(ghost: i32) -> &'static [(Kind, &'static str)] {
     match ghost {
         id::BANSHEE => &[(Kind::BansheeScream, "Banshee scream"), (Kind::Whisper, "Normal ghost")],
         id::DEOGEN => &[(Kind::DeogenBreath, "Deogen on the Spirit Box"), (Kind::Answer, "Normal ghost")],
-        id::YUREI => &[(Kind::DoorShut, "Click: door is fully shut"), (Kind::DoorRattle, "Rattle before a ghost moves it"), (Kind::DoorCreak, "Other ghost: slow creak"), (Kind::DoorSlam, "Other ghost: slam")],
+        id::YUREI => &[(Kind::DoorSlam, "Slam: its power, sanity -15%"), (Kind::DoorShut, "Click: any door falls shut"), (Kind::DoorCreak, "Slow creak"), (Kind::DoorRattle, "Rattle before a ghost moves it")],
         id::MYLING => &[(Kind::StepWood, "Ghost steps on wood"), (Kind::StepCarpet, "Ghost steps on carpet")],
         _ => &[],
     }

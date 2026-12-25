@@ -12,6 +12,69 @@ const THIS: Color32 = Color32::from_rgb(200, 150, 255);
 
 /// Draws it and returns a line that says what is going on.
 pub fn show(ui: &mut Ui, ghost: i32, size: Vec2) -> String {
+    stage(ui, size, |s| tell(s, ghost))
+}
+
+fn tell(s: &Stage, ghost: i32) -> String {
+    let name = NAMES.iter().find(|n| n.0 == ghost).map_or("This ghost", |n| n.1);
+    match ghost {
+        id::SPIRIT => incense(s),
+        id::WRAITH => salt(s),
+        id::PHANTOM => blink(s, ghost, "Real blink times. A Phantom is gone for 1 to 2 seconds each time"),
+        id::ONI => blink(s, ghost, "Real blink times. You see an Oni most of the time, it is hardly ever gone"),
+        id::POLTERGEIST => pile(s),
+        id::BANSHEE => scream(s),
+        id::JINN => race(s, name, &[("breaker ON, you are far away", 2.5, "Power on: very fast until it is 3 m from you"), ("breaker OFF", 1.7, "Power off: as fast as any other ghost")]),
+        id::MARE => switch(s),
+        id::REVENANT => race(s, name, &[("it searches", 1.0, "While it searches: very slow"), ("it found you", 3.0, "When it finds you: almost twice as fast as other ghosts")]),
+        id::SHADE => shy(s),
+        id::DEMON => sanity(s),
+        id::YUREI => doors(s),
+        id::YOKAI => reach(s, &[(name, 2.5, THIS), ("Other ghosts", 7.5, DIM)], 11.0, "hears you", "You talk while it hunts. Others hear you from 7.5 m, a Yokai only from 2.5 m"),
+        id::HANTU => race(s, name, &[("room at 0 degrees", 2.7, "Freezing room: very fast"), ("room at 9 degrees", 2.1, "Cold room: a bit fast"), ("room at 15 degrees", 1.4, "Warm room: slow")]),
+        id::GORYO => dots(s),
+        id::MYLING => reach(s, &[(name, 12.0, THIS), ("Other ghosts", 20.0, DIM)], 25.0, "you hear it", "It hunts and you walk away. Others go silent after 20 m, a Myling already after 12 m"),
+        id::ONRYO => candles(s),
+        id::TWINS => twins(s),
+        id::RAIJU => reach(s, &[(name, 15.0, THIS), ("Other ghosts", 10.0, DIM)], 20.0, "light flickers", "Your flashlight flickers from 15 m away. With other ghosts only from 10 m"),
+        id::OBAKE => prints(s),
+        id::MIMIC => mask(s),
+        id::MOROI => race(s, name, &[("team sanity 45% or more", 1.5, "High sanity: a bit slow"), ("team sanity below 5%", 2.25, "Low sanity: very fast. Every drop in between makes it faster")]),
+        id::DEOGEN => closer(s),
+        id::THAYE => race(s, name, &[("just started", 2.75, "Young: very fast"), ("it aged 5 times", 1.875, "Each time it ages it gets slower"), ("it aged 10 times", 1.0, "Old: very slow")]),
+        id::GALLU => race(s, name, &[("normal", 1.7, "Normal: as fast as others"), ("angry: salt, incense or crucifix", 1.955, "Angry: faster, and it leaves no footprints in salt"), ("tired, after being angry", 1.36, "Tired: slower than others")]),
+        id::DAYAN => race(s, name, &[("you move, closer than 10 m", 2.25, "You move: it gets fast"), ("you stand still, closer than 10 m", 1.2, "You stand still: it gets slow")]),
+        id::OBAMBO => race(s, name, &[("calm", 1.445, "Calm for 2 minutes: a bit slow"), ("angry", 1.955, "Then angry for 2 minutes: a bit fast")]),
+        id::KORMOS => reach(s, &[("You crouch", 10.0, GREEN), ("You walk", 15.0, AMBER), ("You run", 30.0, RED)], 36.0, "it hears you", "It hunts by sound. Crouch and it hears you from 10 m, run and it hears you from 30 m"),
+        id::ASWANG => closet(s),
+        id::DEILDEGAST => race(s, name, &[("you touched nothing", 3.0, "Nothing touched yet: very fast"), ("you touched 10 different items", 2.0, "10 items touched: a bit fast"), ("you touched 20 different items", 1.0, "20 items touched: very slow")]),
+        _ => String::new(),
+    }
+}
+
+/// A second drawing for the ghosts that need one.
+pub fn more(ui: &mut Ui, ghost: i32, size: Vec2) -> Option<String> {
+    if ghost != id::DEOGEN {
+        return None;
+    }
+    Some(stage(ui, size, |s| blink(s, id::DEOGEN, "Real blink times. A Deogen shows more than a normal ghost and less than an Oni")))
+}
+
+/// How a team works together, for the team guide. `team` is 0 for solo.
+pub fn plan(ui: &mut Ui, team: usize, size: Vec2) -> String {
+    stage(ui, size, |s| team_plan(s, team))
+}
+
+/// Which drawings explain a section of the team guide.
+pub fn for_section(title: &str) -> &'static [i32] {
+    match title {
+        "Zero evidence" => &[id::PHANTOM, id::SPIRIT, id::WRAITH, id::REVENANT],
+        "Ghosts that change with team size" => &[id::SHADE, id::GORYO, id::YUREI, id::DAYAN, id::KORMOS],
+        _ => &[],
+    }
+}
+
+fn stage(ui: &mut Ui, size: Vec2, draw: impl FnOnce(&Stage) -> String) -> String {
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     if !ui.is_rect_visible(area) {
         return String::new();
@@ -19,44 +82,73 @@ pub fn show(ui: &mut Ui, ghost: i32, size: Vec2) -> String {
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
     p.rect_filled(area, 6.0, WALL);
-    let s = Stage { p: &p, r: area, t: ui.input(|i| i.time % 3600.0) as f32 };
-    let name = NAMES.iter().find(|n| n.0 == ghost).map_or("This ghost", |n| n.1);
-    match ghost {
-        id::SPIRIT => incense(&s),
-        id::WRAITH => salt(&s),
-        id::PHANTOM => blink(&s, name, 1.55, "It is gone for 1 to 2 seconds each time. Others are back in less than 1"),
-        id::ONI => blink(&s, name, 0.45, "It comes back twice as fast as others, so you see it a lot"),
-        id::POLTERGEIST => pile(&s),
-        id::BANSHEE => scream(&s),
-        id::JINN => race(&s, name, &[("breaker ON, you are far away", 2.5, "Power on: very fast until it is 3 m from you"), ("breaker OFF", 1.7, "Power off: as fast as any other ghost")]),
-        id::MARE => switch(&s),
-        id::REVENANT => race(&s, name, &[("it searches", 1.0, "While it searches: very slow"), ("it found you", 3.0, "When it finds you: almost twice as fast as other ghosts")]),
-        id::SHADE => shy(&s),
-        id::DEMON => sanity(&s),
-        id::YUREI => doors(&s),
-        id::YOKAI => reach(&s, &[(name, 2.5, THIS), ("Other ghosts", 7.5, DIM)], 11.0, "hears you", "You talk while it hunts. Others hear you from 7.5 m, a Yokai only from 2.5 m"),
-        id::HANTU => race(&s, name, &[("room at 0 degrees", 2.7, "Freezing room: very fast"), ("room at 9 degrees", 2.1, "Cold room: a bit fast"), ("room at 15 degrees", 1.4, "Warm room: slow")]),
-        id::GORYO => dots(&s),
-        id::MYLING => reach(&s, &[(name, 12.0, THIS), ("Other ghosts", 20.0, DIM)], 25.0, "you hear it", "It hunts and you walk away. Others go silent after 20 m, a Myling already after 12 m"),
-        id::ONRYO => candles(&s),
-        id::TWINS => twins(&s),
-        id::RAIJU => reach(&s, &[(name, 15.0, THIS), ("Other ghosts", 10.0, DIM)], 20.0, "light flickers", "Your flashlight flickers from 15 m away. With other ghosts only from 10 m"),
-        id::OBAKE => prints(&s),
-        id::MIMIC => mask(&s),
-        id::MOROI => race(&s, name, &[("team sanity 45% or more", 1.5, "High sanity: a bit slow"), ("team sanity below 5%", 2.25, "Low sanity: very fast. Every drop in between makes it faster")]),
-        id::DEOGEN => closer(&s),
-        id::THAYE => race(&s, name, &[("just started", 2.75, "Young: very fast"), ("it aged 5 times", 1.875, "Each time it ages it gets slower"), ("it aged 10 times", 1.0, "Old: very slow")]),
-        id::GALLU => race(&s, name, &[("normal", 1.7, "Normal: as fast as others"), ("angry: salt, incense or crucifix", 1.955, "Angry: faster, and it leaves no footprints in salt"), ("tired, after being angry", 1.36, "Tired: slower than others")]),
-        id::DAYAN => race(&s, name, &[("you move, closer than 10 m", 2.25, "You move: it gets fast"), ("you stand still, closer than 10 m", 1.2, "You stand still: it gets slow")]),
-        id::OBAMBO => race(&s, name, &[("calm", 1.445, "Calm for 2 minutes: a bit slow"), ("angry", 1.955, "Then angry for 2 minutes: a bit fast")]),
-        id::KORMOS => reach(&s, &[("You crouch", 10.0, GREEN), ("You walk", 15.0, AMBER), ("You run", 30.0, RED)], 36.0, "it hears you", "It hunts by sound. Crouch and it hears you from 10 m, run and it hears you from 30 m"),
-        id::ASWANG => closet(&s),
-        id::DEILDEGAST => race(&s, name, &[("you touched nothing", 3.0, "Nothing touched yet: very fast"), ("you touched 10 different items", 2.0, "10 items touched: a bit fast"), ("you touched 20 different items", 1.0, "20 items touched: very slow")]),
-        _ => String::new(),
-    }
+    draw(&Stage { p: &p, r: area, t: ui.input(|i| i.time % 3600.0) as f32 })
 }
 
-const NAMES: [(i32, &str); 16] = [(id::PHANTOM, "Phantom"), (id::ONI, "Oni"), (id::JINN, "Jinn"), (id::REVENANT, "Revenant"), (id::YOKAI, "Yokai"), (id::HANTU, "Hantu"),
+/// Seen from above: the truck on the left, the ghost's room on the right.
+fn team_plan(s: &Stage, team: usize) -> String {
+    const COLOURS: [Color32; 4] = [YOU, AMBER, GREEN, Color32::from_rgb(240, 130, 190)];
+    let (k, now) = part(s, 4, 4.0);
+    let v = (now / 1.4).min(1.0);
+    let v = v * v * (3.0 - 2.0 * v);
+    let truck = Rect::from_min_max(s.at(0.02, 0.2), s.at(0.2, 0.8));
+    s.p.rect_filled(truck, 6.0, Color32::from_rgb(46, 52, 66));
+    s.p.rect_stroke(truck, 6.0, Stroke::new(2.0, LINE), egui::StrokeKind::Middle);
+    s.say(s.at(0.11, 0.12), "truck", 13.0, DIM);
+    let area = Rect::from_min_max(s.at(0.55, 0.1), s.at(0.97, 0.9));
+    s.p.rect_filled(area, 2.0, Color32::from_rgb(24, 27, 35));
+    s.p.rect_stroke(area, 2.0, Stroke::new(3.0, LINE), egui::StrokeKind::Middle);
+    s.p.line_segment([s.at(0.55, 0.4), s.at(0.55, 0.62)], Stroke::new(5.0, WALL));
+    s.say(area.center_top() + Vec2::new(0.0, 13.0), "ghost's room", 13.0, DIM);
+    s.head(s.at(0.86, 0.5), GHOST.gamma_multiply(0.35 + 0.2 * (s.t * 2.0).sin()));
+    // Once down, the things that work alone stay.
+    if k > 1 || k == 1 && now > 1.4 {
+        for i in 0..12 {
+            s.p.circle_filled(s.at(0.72 + 0.035 * (i % 4) as f32, 0.66 + 0.07 * (i / 4) as f32), 1.8, GREEN);
+        }
+        s.p.rect_filled(Rect::from_center_size(s.at(0.75, 0.32), Vec2::new(18.0, 13.0)), 2.0, LIGHT);
+        s.say(s.at(0.75, 0.42), "book", 12.0, DIM);
+        s.say(s.at(0.66, 0.74), "D.O.T.S", 12.0, DIM);
+    }
+    let home = |i: usize| (0.07 + 0.08 * (i % 2) as f32, 0.38 + 0.24 * (i / 2) as f32);
+    let room = |i: usize| [(0.68, 0.5), (0.72, 0.28), (0.61, 0.24), (0.61, 0.78)][i];
+    let inside = |i: usize, k: usize| match (team, k) {
+        (_, 0) => false,
+        (_, 1) => true,
+        // Testing: who still has something to do in there.
+        (0, 2) => true,
+        (1, 2) => i == 1,
+        (2, 2) => i != 1,
+        (3, 2) => i == 0 || i == 2,
+        _ => false,
+    };
+    for (i, c) in COLOURS.into_iter().enumerate().take(team + 1) {
+        let spot = |k: usize| if inside(i, k) { room(i) } else { home(i) };
+        let (a, b) = (spot((k + 3) % 4), spot(k));
+        // Through the door, not through the wall.
+        let door = (0.55, 0.51);
+        let at = if (a.0 < 0.5) != (b.0 < 0.5) {
+            if v < 0.6 { (a.0 + (door.0 - a.0) * v / 0.6, a.1 + (door.1 - a.1) * v / 0.6) } else { (door.0 + (b.0 - door.0) * (v - 0.6) / 0.4, door.1 + (b.1 - door.1) * (v - 0.6) / 0.4) }
+        } else {
+            (a.0 + (b.0 - a.0) * v, a.1 + (b.1 - a.1) * v)
+        };
+        let at = s.at(at.0, at.1);
+        s.head(at, c);
+        s.say(at, i + 1, 13.0, Color32::BLACK);
+    }
+    if k == 2 && team >= 2 && now > 1.4 {
+        s.p.circle_stroke(s.at(room(2).0, room(2).1), 20.0 + (s.t * 3.0).sin() * 2.0, Stroke::new(2.0, GREEN));
+    }
+    let says = [
+        ["Pack three items. First the ones that work alone", "Pack: one finds the room and places, one tests", "Pack nine items: finder, placer, guard", "Pack twelve items: finder, placer, guard, extra"],
+        ["Find the room, put down D.O.T.S and the book", "Player 1 places, player 2 starts testing", "Player 2 places, players 1 and 3 test", "Two search with EMF and UV, player 2 places"],
+        ["Second walk: Spirit Box, UV and thermometer", "Player 1 rests in the truck, player 2 finishes", "Player 2 watches the camera, player 3 holds the incense", "Players 2 and 4 rest and watch, player 3 holds the incense"],
+        ["Wait in the truck. An empty room helps with Shade and Goryo", "Everyone out for a minute. An empty room helps with Shade and Goryo", "Everyone out for a minute. An empty room helps with Shade and Goryo", "Everyone out for a minute. An empty room helps with Shade and Goryo"],
+    ];
+    says[k][team.min(3)].into()
+}
+
+const NAMES: [(i32, &str); 14] = [(id::JINN, "Jinn"), (id::REVENANT, "Revenant"), (id::YOKAI, "Yokai"), (id::HANTU, "Hantu"),
     (id::MYLING, "Myling"), (id::RAIJU, "Raiju"), (id::MOROI, "Moroi"), (id::THAYE, "Thaye"), (id::GALLU, "Gallu"), (id::DAYAN, "Dayan"), (id::OBAMBO, "Obambo"),
     (id::DEILDEGAST, "Deildegast"), (id::DEOGEN, "Deogen"), (id::TWINS, "The Twins")];
 
@@ -167,34 +259,76 @@ fn salt(s: &Stage) -> String {
     let x = s.run(5.0);
     for (i, c) in [DIM, THIS].into_iter().enumerate() {
         let at = |v: f32| s.at(0.03 + 0.5 * i as f32 + 0.44 * v, 0.9);
-        s.p.add(Shape::convex_polygon(vec![at(0.4), at(0.5) - Vec2::new(0.0, 9.0), at(0.6)], Color32::WHITE, Stroke::NONE));
-        if i == 0 && x > 0.5 {
-            // A step pressed in the salt and two behind it.
-            for v in [0.5, 0.62, 0.74] {
-                if x > v {
-                    s.p.add(Shape::ellipse_filled(at(v) - Vec2::new(0.0, 4.0), Vec2::new(9.0, 4.0), GREEN));
-                }
+        let flat = i == 0 && x > 0.5;
+        if flat {
+            // Two halves with a foot between them.
+            for (a, b) in [(0.36, 0.46), (0.54, 0.64)] {
+                s.p.rect_filled(Rect::from_min_max(at(a) - Vec2::new(0.0, 4.0), at(b)), 2.0, Color32::WHITE);
             }
+        } else {
+            s.p.add(Shape::convex_polygon(vec![at(0.4), at(0.5) - Vec2::new(0.0, 14.0), at(0.6)], Color32::WHITE, Stroke::NONE));
         }
-        let lift = if i == 1 { s.r.height() * 0.1 * (1.0 - ((x - 0.5).abs() / 0.25)).max(0.0) } else { 0.0 };
-        s.ghost(at(x) - Vec2::new(0.0, lift), s.r.height() * 0.46, c.gamma_multiply(0.75));
+        if x > 0.6 {
+            s.say(at(0.5) - Vec2::new(0.0, 32.0), ["stepped flat", "still a pile"][i], 14.0, [AMBER, THIS][i]);
+        }
+        s.ghost(at(x), s.r.height() * 0.46, c.gamma_multiply(0.75));
     }
-    "Others leave steps in the salt. A Wraith passes and leaves none".into()
+    "Look at the salt itself. Others step in it, a Wraith leaves it alone".into()
 }
 
-fn blink(s: &Stage, name: &str, gone: f32, says: &str) -> String {
-    halves(s, name);
-    s.floor();
-    for (x, gap, c) in [(0.25, 0.65, DIM), (0.75, gone, THIS)] {
-        let on = s.t % (gap + 0.3) > gap;
-        let foot = s.at(x, 0.9);
-        let tall = s.r.height() * 0.62;
-        if on {
-            s.ghost(foot, tall, c);
-        } else {
-            s.p.circle_stroke(foot - Vec2::new(0.0, tall * 0.5), tall * 0.3, Stroke::new(1.0, LINE));
-            s.say(foot - Vec2::new(0.0, tall * 0.5), "gone", 13.0, LINE);
+/// How long each blink lasts and how far apart they start, in seconds. These are the game's own tables.
+const SHOWN: [f32; 10] = [0.1, 0.22, 0.18, 0.08, 0.28, 0.2, 0.16, 0.25, 0.18, 0.22];
+const SHOWN_ONI: [f32; 13] = [0.34, 0.28, 0.5, 0.46, 0.32, 0.26, 0.4, 0.34, 0.47, 0.3, 0.49, 0.24, 0.45];
+const SHOWN_DEOGEN: [f32; 13] = [0.27, 0.22, 0.25, 0.21, 0.28, 0.23, 0.3, 0.24, 0.29, 0.21, 0.24, 0.28, 0.26];
+const APART: [f32; 10] = [0.36, 0.6, 0.46, 1.0, 0.82, 0.3, 0.48, 0.7, 0.82, 0.45];
+const APART_FAST: [f32; 10] = [0.3, 0.45, 0.4, 0.55, 0.6, 0.32, 0.48, 0.4, 0.55, 0.5];
+const APART_PHANTOM: [f32; 10] = [1.1, 1.87, 1.2, 1.6, 1.8, 1.28, 1.7, 1.42, 2.0, 1.49];
+
+type Blinker = (i32, &'static str, &'static [f32], &'static [f32], &'static str);
+const BLINKERS: [Blinker; 4] = [
+    (id::PHANTOM, "Phantom", &SHOWN, &APART_PHANTOM, "12%"),
+    (-1, "Normal", &SHOWN, &APART, "31%"),
+    (id::DEOGEN, "Deogen", &SHOWN_DEOGEN, &APART_FAST, "55%"),
+    (id::ONI, "Oni", &SHOWN_ONI, &APART_FAST, "77%"),
+];
+
+fn visible(t: f32, shown: &[f32], apart: &[f32]) -> bool {
+    let t = t.rem_euclid(30.0);
+    let (mut start, mut n) = (0.0, 0);
+    while start <= t {
+        if t < start + shown[n % shown.len()] {
+            return true;
         }
+        start += apart[n % apart.len()];
+        n += 1;
+    }
+    false
+}
+
+/// Four hunts next to each other, blinking with the game's own times.
+fn blink(s: &Stage, ghost: i32, says: &str) -> String {
+    let high = s.r.height();
+    for (i, (id, name, shown, apart, part)) in BLINKERS.into_iter().enumerate() {
+        let mid = 0.125 + 0.25 * i as f32;
+        let c = if id == ghost { THIS } else { DIM };
+        if id == ghost {
+            s.p.rect_filled(Rect::from_min_max(s.at(mid - 0.12, 0.02), s.at(mid + 0.12, 0.98)), 6.0, THIS.gamma_multiply(0.12));
+        }
+        s.say(s.at(mid, 0.09), name, 14.0, c);
+        if visible(s.t, shown, apart) {
+            s.ghost(s.at(mid, 0.72), high * 0.5, c);
+        }
+        // The last three seconds: filled while you could see it.
+        let strip = Rect::from_min_max(s.at(mid - 0.105, 0.77), s.at(mid + 0.105, 0.83));
+        s.p.rect_filled(strip, 0.0, Color32::from_gray(28));
+        let steps = 60;
+        for k in 0..steps {
+            if visible(s.t - 3.0 + 3.0 * k as f32 / steps as f32, shown, apart) {
+                let x = strip.min.x + strip.width() * k as f32 / steps as f32;
+                s.p.rect_filled(Rect::from_min_size(egui::pos2(x, strip.min.y), Vec2::new(strip.width() / steps as f32 + 0.5, strip.height())), 0.0, c);
+            }
+        }
+        s.say(s.at(mid, 0.91), format!("seen {part}"), 13.0, c);
     }
     says.into()
 }
@@ -333,28 +467,28 @@ fn doors(s: &Stage) -> String {
     halves(s, "Yurei");
     let (_, now) = part(s, 1, 6.0);
     let push = ((now - 1.0) / 1.7).clamp(0.0, 1.0);
+    // Its power shuts the door in 0.2 seconds.
+    let slam = ((now - 1.0) / 0.2).clamp(0.0, 1.0);
     let wood = Color32::from_rgb(120, 84, 56);
-    let click = now > 2.7;
-    for (x, open) in [(0.25, 0.9 - 0.3 * (1.0 - (1.0 - push).powi(2))), (0.75, 0.9 * (1.0 - push))] {
-        let frame = Rect::from_center_size(s.at(x, 0.52), Vec2::new(s.r.height() * 0.36, s.r.height() * 0.6));
+    for (x, open) in [(0.25, 0.9 - 0.3 * (1.0 - (1.0 - push).powi(2))), (0.75, 0.9 * (1.0 - slam))] {
+        let frame = Rect::from_center_size(s.at(x - 0.03, 0.5), Vec2::new(s.r.height() * 0.34, s.r.height() * 0.56));
         // The rattle comes first, for both.
-        let shake = if (0.4..1.0).contains(&now) { (s.t * 60.0).sin() * 0.02 } else { 0.0 };
-        door(s, frame, open + shake, wood);
-        let side = s.at(x + 0.16, 0.45);
-        if (0.4..1.0).contains(&now) {
+        let rattle = (0.3..1.0).contains(&now);
+        door(s, frame, open + if rattle { (s.t * 60.0).sin() * 0.02 } else { 0.0 }, wood);
+        let side = s.at(x + 0.15, 0.45);
+        if rattle {
             s.say(side, "rattle", 14.0, AMBER);
-        } else if x > 0.5 && click {
-            if now < 3.3 {
-                s.p.circle_stroke(frame.right_center(), (now - 2.7) * 90.0, Stroke::new(2.0, RED));
+        } else if x > 0.5 && now > 1.2 {
+            if now < 1.9 {
+                s.p.circle_stroke(frame.right_center(), (now - 1.2) * 90.0, Stroke::new(2.0, RED));
             }
-            s.say(side, "CLICK", 20.0, RED);
-            s.say(s.at(x + 0.05, 0.93), "shut. Sanity -15% within 7.5 m", 13.0, RED);
-        } else if click {
-            s.say(side, "no click", 14.0, DIM);
+            s.say(side, "BANG", 20.0, RED);
+            s.say(s.at(x, 0.93), "shut, and sanity -15% within 7.5 m", 13.0, RED);
+        } else if push >= 1.0 {
             s.say(s.at(x, 0.93), "most times it stops halfway", 13.0, DIM);
         }
     }
-    "A normal touch only moves the door a bit. A Yurei moves it all the way in one go, and a door that falls shut clicks".into()
+    "Its power slams a door shut and takes sanity from everyone close. In a hunt it is the only one that shuts doors".into()
 }
 
 fn dots(s: &Stage) -> String {
@@ -517,6 +651,26 @@ mod tests {
             for t in 0..40 {
                 let input = egui::RawInput { time: Some(t as f64 * 0.37), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(800.0))), ..Default::default() };
                 let _ = ctx.run_ui(input, |ui| assert!(!show(ui, ghost, Vec2::new(420.0, 190.0)).is_empty(), "{ghost}"));
+            }
+        }
+    }
+
+    #[test]
+    fn blinks_match_their_share() {
+        for (_, name, shown, apart, part) in BLINKERS {
+            let seen = (0..30_000).filter(|i| visible(*i as f32 / 1000.0, shown, apart)).count() as f32 / 300.0;
+            let part: f32 = part.trim_end_matches('%').parse().unwrap();
+            assert!((seen - part).abs() < 2.5, "{name}: {seen}");
+        }
+    }
+
+    #[test]
+    fn team_plans_run() {
+        let ctx = egui::Context::default();
+        for team in 0..4 {
+            for t in 0..40 {
+                let input = egui::RawInput { time: Some(t as f64 * 0.41), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(800.0))), ..Default::default() };
+                let _ = ctx.run_ui(input, |ui| assert!(!plan(ui, team, Vec2::new(420.0, 190.0)).is_empty()));
             }
         }
     }

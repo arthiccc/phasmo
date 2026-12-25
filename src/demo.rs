@@ -165,7 +165,9 @@ fn emf(s: &Stage, tier: usize, level: usize) -> String {
             let c = if level == 5 { RED } else { GREEN };
             let row = Rect::from_min_size(screen.min + Vec2::new(12.0, 14.0), Vec2::new(screen.width() - 24.0, 24.0));
             s.p.text(row.left_center(), Align2::LEFT_CENTER, format!("EMF {level}"), FontId::monospace(18.0), c);
-            s.p.text(row.right_center(), Align2::RIGHT_CENTER, "1.4 m", FontId::monospace(16.0), c);
+            if row.width() > 150.0 {
+                s.p.text(row.right_center(), Align2::RIGHT_CENTER, "1.4 m", FontId::monospace(16.0), c);
+            }
             let tip = egui::pos2(screen.center().x, screen.center().y + 22.0);
             let d = Vec2::angled(-PI / 2.0 + (s.t * 0.8).sin() * 0.5);
             s.p.arrow(tip - d * 22.0, d * 44.0, Stroke::new(4.0, c));
@@ -411,7 +413,7 @@ fn salt(s: &Stage, tier: usize) -> String {
     if wall {
         return if run > 0.45 { "Tier III: a calm ghost turns around at the line".into() } else { "The ghost walks up to the salt".into() };
     }
-    if x > 0.52 { "It stepped in the salt. Its steps glow under UV light. A Wraith never steps in it".into() } else { "The ghost walks up to the salt".into() }
+    if x > 0.52 { "It stepped in the salt. Its steps glow if it has Ultraviolet. A Wraith never steps in it".into() } else { "The ghost walks up to the salt".into() }
 }
 
 fn pills(s: &Stage, tier: usize, pill: i32) -> String {

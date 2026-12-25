@@ -306,9 +306,9 @@ The rules are from the game files. The order is advice, based on what experience
 
 - Trip 1, light: parabolic microphone, crucifix, incense. Find the room and survive.
 - Look for orbs once. The Mimic shows them even with zero evidence.
-- Put salt in the doorway. Stepped in: not a Wraith.
+- Put salt in the doorway. Pile stepped flat: not a Wraith.
 - Use every hunt. Tap footsteps with F4. Very fast from far away and very slow up close is a Deogen, 1 m/s until it sees you is a Revenant.
-- Watch it blink. Slow blinking is a Phantom, fast is an Oni or a Deogen.
+- Watch it blink. You see a Phantom 12% of the time, a normal ghost 31%, a Deogen 55% and an Oni 77%.
 - After a hunt you have 25 s. Fetch things then. A Demon only gives you 20 s.
 - Smudge it, then watch the timer. A hunt between 60 and 90 s is a Demon. Nothing for 180 s points to a Spirit.
 - Smudge it in a hunt. Blind for 7 s instead of 5 is a Moroi.

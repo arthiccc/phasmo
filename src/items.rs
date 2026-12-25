@@ -1,4 +1,6 @@
 //! What every item is for, in plain words. The numbers next to it in the store come from the game files.
+use crate::clue;
+use crate::game::Evidence;
 use crate::photo::Key;
 use crate::voice::Kind;
 
@@ -56,7 +58,7 @@ pub fn about(name: &str) -> Option<Info> {
         "Photo Camera" => info("Photos give you money. Some objectives need them too.",
             &["Take photos of the ghost, prints, dirty water, thrown things and used crucifixes.", "Different things pay more than the same thing again.", "In your journal you see if the photo counts."],
             ["Slow. You wait a while between photos.", "Faster, and each photo pays $1 more.", "Fastest, less trouble near the ghost, and each photo pays $2 more."]),
-        "Salt" => info("The ghost leaves footprints when it walks through salt. That shows you where it goes.",
+        "Salt" => info("The ghost steps in it when it walks past. That shows you where it goes. If it has Ultraviolet, its next steps glow under UV light.",
             &["Put it in the doorway of the ghost's room.", "Look at the steps with the UV light.", "A Wraith never steps in it. So steps mean: not a Wraith."],
             ["Small piles.", "Long lines, so it can fill a whole doorway.", "A calm ghost turns around at the line. In a hunt it gets slower when it steps in it."]),
         "Sanity Medication" => info("Gives you sanity back. Low sanity means the ghost hunts you, so this keeps you safe.",
@@ -110,14 +112,15 @@ pub fn explain(feature: &str) -> &'static str {
 pub fn pictures(name: &str, tier: usize) -> Vec<(Key, &'static str)> {
     match name {
         "Video Camera" => vec![(Key::Photo("Orbs 1"), "a Ghost Orb"), (Key::Photo("Orbs 2"), "a Ghost Orb")],
-        "EMF Reader" => vec![(Key::Photo("EMF 5"), "EMF 5")],
+        "EMF Reader" => clue::pictures(Evidence::Emf),
+        "Spirit Box" => clue::pictures(Evidence::SpiritBox),
         "Thermometer" => vec![(Key::Photo("Freezing 1"), "Freezing"), (Key::Photo("Freezing 2"), "Freezing")],
-        "UV Light" => vec![(Key::Photo("UV 1"), "prints"), (Key::Photo("UV 2"), "prints"), (Key::Print("Hand Print 1"), "a hand"), (Key::Print("Foot print 1"), "a step after salt")],
-        "Salt" => vec![(Key::Print("Foot print 1"), "a step under UV light")],
+        "UV Light" => clue::pictures(Evidence::Ultraviolet),
+        "Salt" => vec![(Key::Print("Foot print 1"), "a step, only with Ultraviolet")],
         "D.O.T.S. Projector" => vec![
             (Key::Print(["DOTS 1 Cookie_NOMIPSTREAMING", "DOTS 2 Cookie_NOMIPSTREAMING", "DOTS 3 Cookie_NOMIPSTREAMING"][tier.min(2)]), "its light pattern"),
             (Key::Photo("Dots 1"), "D.O.T.S"), (Key::Photo("Dots 2"), "D.O.T.S")],
-        "Ghost Writing Book" => vec![(Key::Photo("Writing"), "ghost writing")],
+        "Ghost Writing Book" => (0..crate::art::BOOKS[tier.min(2)].1).map(|n| (Key::Book(tier.min(2), n), "a page it can draw")).collect(),
         _ => Vec::new(),
     }
 }

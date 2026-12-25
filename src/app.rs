@@ -1101,11 +1101,9 @@ impl App {
                     }
                 });
             });
-        }
-        let examples: Vec<_> = x.evidence.into_iter().filter(|e| shown > 0 && self.marks[*e as usize - 1] == Mark::Unknown).filter_map(|e| Some((photo::example(e)?, e.name()))).collect();
-        if !examples.is_empty() {
-            ui.add_space(4.0);
-            self.album.rows(ui, &g.data, &examples, 96.0);
+            if mark == Mark::Unknown {
+                crate::clue::show(ui, g, &mut self.album, &mut self.voices, e);
+            }
         }
         if x.id == rules::id::MIMIC {
             ui.label("Ghost Orb always shows too.");
@@ -1124,6 +1122,10 @@ impl App {
             ui.set_min_height(38.0);
             ui.label(RichText::new(says).strong());
         });
+        if let Some(says) = crate::haunt::more(ui, x.id, Vec2::new(wide, 200.0)) {
+            ui.label(RichText::new(says).strong());
+            ui.add_space(6.0);
+        }
         for line in plain::spot(x.id) {
             ui.label(format!("\u{2022} {line}"));
         }
@@ -1146,6 +1148,10 @@ impl App {
             for pair in prints.chunks(each) {
                 self.album.rows(ui, &g.data, pair, 84.0);
             }
+        }
+        if crate::myth::about(x.id) {
+            head(ui, "True or false?");
+            crate::myth::show(ui, Some(x.id));
         }
         head(ui, "When it hunts");
         ui.label(format!("\u{2022} {}", plain::danger(x.id)));
@@ -1357,7 +1363,7 @@ impl eframe::App for App {
                     Tab::Board => self.board.show(ui, &g.board, &g.maps[self.map], &mut self.level, &mut self.ghost_name, &mut self.alone),
                     Tab::Store => self.store.show(ui, &g, &mut self.level, &mut self.album, &mut self.voices, g.difficulties[self.difficulty].pill),
                     Tab::Media => self.media.show(ui, &g),
-                    Tab::Guide => self.guide.show(ui, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon, &self.board.picked, &g.board),
+                    Tab::Guide => self.guide.show(ui, &g, &mut self.album, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon, &self.board.picked),
                     Tab::Collect => self.collect.show(ui, &g.items, &g.data),
                     Tab::Speech => self.speech.show(ui, &g.phrases, &g.data),
                     Tab::Roll => {

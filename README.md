@@ -20,7 +20,9 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 
 - **ghosts:** click an evidence (or press its key) and the list shrinks, also on difficulties that hide some. right click or the cross = its not that one. the small number = ghosts left if u find it
 - **one page per ghost:** in plain words, what to find and how, how to spot it, what it does in a hunt, how to stay safe, and how to recognise it w/ 0 evidence. the exact numbers + journal text fold out below
-- **a moving drawing for every ghost:** what gives it away next to what other ghosts do, with the real speeds and meters. like Myling goes silent after 12 m, others after 20 m
+- **a moving drawing for every ghost:** what gives it away next to what other ghosts do, with the real speeds and meters. like Myling goes silent after 12 m, others after 20 m, or how a Deogen, Oni and Phantom blink
+- **every evidence with pics:** EMF 5 on all 3 readers, Spirit Box answers u can play, all kinds of UV prints + where to look, all 3 writing books
+- **true or false:** common myths checked in the game code (like "only Yurei doors click", nope)
 - **ghost sounds:** play the Banshee scream (all 21 of them) + the Deogen breathing, next to a normal ghost so u hear the difference. for Yurei the door click, rattle, creak and slam. straight from ur game files
 - **big table:** speed, hunt sanity, if it speeds up when it sees u, incense time, and 1 thing to remember per ghost. wider window = more columns
 - **objectives:** looks like the corkboard in the van. pin ur 3, each gets a note w/ what to bring + how. tick them off there or on the side

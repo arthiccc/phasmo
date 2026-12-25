@@ -228,6 +228,18 @@ pub struct Reader {
     skins: HashMap<Sprite, Option<Arc<Picture>>>,
 }
 
+/// The open shape of each writing book, and how many different pages the ghost can write.
+pub const BOOKS: [(&str, usize); 3] = [("Notepad_Open", 3), ("Open_Book_1", 7), ("Writing_Book_3", 3)];
+
+fn book_page(tier: usize, page: usize) -> String {
+    let n = page % BOOKS[tier.min(2)].1 + 1;
+    match tier {
+        0 => format!("Notepad_Writing 1 Mask {n}_AlbedoTransparency"),
+        1 => format!("Leather Ghost Book_Leather Book Writing {n}_AlbedoTransparency"),
+        _ => format!("Ghost writing 3_3 Writing {n}_AlbedoTransparency"),
+    }
+}
+
 struct Mesh {
     /// First index, number of indices and the number added to each.
     groups: Vec<(usize, usize, u32)>,
@@ -462,6 +474,47 @@ impl Reader {
         let scale = p.size[0] as f32 / full[0];
         let [x, y, w, h] = rect.map(|v| (v * scale).round() as usize);
         crop(&p, x, p.size[1].saturating_sub(y + h), w, h)
+    }
+
+    /// The first object of this class with this name in one of the files.
+    fn named(&mut self, class: i32, name: &str) -> Res<Sprite> {
+        for file in ["sharedassets2.assets", "sharedassets3.assets", "sharedassets4.assets", "sharedassets14.assets"] {
+            let Ok(f) = self.file(file) else { continue };
+            let all: Vec<(i64, u64, usize)> = f.objects.iter().filter(|o| o.class_id == class).map(|o| (o.path_id, o.offset, o.size as usize)).collect();
+            for (id, offset, size) in all {
+                let head = f.read(offset, size.min(120))?;
+                if Cursor::new(&head).string().is_ok_and(|n| n == name) {
+                    return Ok((file.to_owned(), id));
+                }
+            }
+        }
+        Err(format!("{name} is not in the game files").into())
+    }
+
+    /// An open writing book of this tier (from 0) seen from above, with one of its written pages.
+    pub fn book(&mut self, tier: usize, page: usize) -> Res<Picture> {
+        let (shape, _) = BOOKS[tier.min(2)];
+        let (file, id) = self.named(43, shape)?;
+        let raw = self.file(&file)?.raw(id)?;
+        let mesh = mesh(&self.data, &raw)?;
+        // Each book lies differently in its own file. To the right, up and away, as it is placed in the game.
+        let view = |p: &V3| -> V3 { if tier == 2 { [-p[0], -p[1], p[2]] } else { [-p[2], p[1], p[0]] } };
+        let points: Vec<V3> = mesh.points.iter().map(view).collect();
+        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in &points {
+            low = std::array::from_fn(|i| low[i].min(p[i]));
+            high = std::array::from_fn(|i| high[i].max(p[i]));
+        }
+        let points: Vec<V3> = points.iter().map(|p| std::array::from_fn(|i| p[i] - (low[i] + high[i]) / 2.0)).collect();
+        let radius = points.iter().fold(0f32, |r, p| r.max(dot(*p, *p).sqrt()));
+        let texture = self.named(TEXTURE, &book_page(tier, page))?;
+        let skin = self.skin(texture).ok_or("the page has no picture")?;
+        let faces = mesh.groups.iter().flat_map(|(first, count, base)| mesh.indices.get(*first..first + count).unwrap_or_default().chunks_exact(3).map(move |t| [t[0] + base, t[1] + base, t[2] + base]))
+            .filter(|t| t.iter().all(|i| (*i as usize) < points.len())).collect();
+        let normals = mesh.normals.iter().map(|n| unit(view(n))).collect();
+        let part = Part { points, normals, uv: mesh.uv, faces, colour: [1.0; 3], skin: Some(skin), cut: false };
+        let p = Model { parts: vec![part], radius, view: (0.0, 0.0) }.draw((0.0, 0.0), 420);
+        crop(&p, 0, 0, 420, 420)
     }
 
     fn skin(&mut self, key: Sprite) -> Option<Arc<Picture>> {
