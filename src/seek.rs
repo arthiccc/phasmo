@@ -491,7 +491,7 @@ impl Seek {
                 });
                 ui.separator();
                 let asked = words(&self.text);
-                egui::ScrollArea::vertical().id_salt(self.only).max_height(room - 40.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(self.only).max_height(room - 40.0).min_scrolled_height((shown.len() as f32 * ROW).min(room - 40.0)).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (n, (hit, first)) in shown.iter().enumerate() {
                         let h = &self.hits[*hit];
