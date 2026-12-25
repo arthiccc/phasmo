@@ -2,6 +2,7 @@
 use crate::game::{Difficulty, Game, Map};
 use crate::rules;
 use crate::gear;
+use crate::flow::{self, card};
 use crate::{demo, haunt};
 use crate::photo::{Album, Key};
 use crate::level::{self, Floor, Kind, Picture, Room, Sprite, View};
@@ -558,27 +559,34 @@ impl MediaTab {
             }
         });
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            egui::Grid::new("media").striped(true).num_columns(4).spacing([18.0, 6.0]).show(ui, |ui| {
-                ui.strong("What");
-                ui.strong("First");
-                ui.strong("Repeat");
-                ui.strong("Taken");
-                ui.end_row();
-                for (i, m) in g.media.iter().enumerate().filter(|(_, m)| m.kinds & bit != 0) {
-                    let n = self.taken.entry((i, bit)).or_insert(0);
-                    ui.label(&m.name);
-                    ui.label(format!("${}", m.unique + self.tier));
-                    ui.label(format!("${}", m.duplicate + self.tier));
-                    ui.horizontal(|ui| {
-                        if ui.button("-").clicked() {
-                            *n = (*n - 1).max(0);
+            let list: Vec<usize> = (0..g.media.len()).filter(|i| g.media[*i].kinds & bit != 0).collect();
+            let cols = flow::columns(ui, 390.0, 4);
+            let each = list.len().div_ceil(cols).max(1);
+            ui.columns(cols, |sides| {
+                for (c, (ui, part)) in sides.iter_mut().zip(list.chunks(each)).enumerate() {
+                    egui::Grid::new(("media", c)).striped(true).num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
+                        for head in ["What", "First", "Repeat", "Taken"] {
+                            ui.strong(head);
                         }
-                        ui.monospace(n.to_string());
-                        if ui.button("+").clicked() {
-                            *n += 1;
+                        ui.end_row();
+                        for i in part {
+                            let m = &g.media[*i];
+                            let n = self.taken.entry((*i, bit)).or_insert(0);
+                            ui.label(&m.name);
+                            ui.label(format!("${}", m.unique + self.tier));
+                            ui.label(format!("${}", m.duplicate + self.tier));
+                            ui.horizontal(|ui| {
+                                if ui.button("-").clicked() {
+                                    *n = (*n - 1).max(0);
+                                }
+                                ui.monospace(n.to_string());
+                                if ui.button("+").clicked() {
+                                    *n += 1;
+                                }
+                            });
+                            ui.end_row();
                         }
                     });
-                    ui.end_row();
                 }
             });
         });
@@ -607,7 +615,7 @@ impl Default for RollTab {
 
 impl RollTab {
     /// Returns a map when the user wants to use the rolled one.
-    pub fn show(&mut self, ui: &mut Ui, g: &Game) -> Option<usize> {
+    pub fn show(&mut self, ui: &mut Ui, g: &Game, album: &mut Album) -> Option<usize> {
         let mut use_it = None;
         ui.heading("Random map");
         ui.horizontal(|ui| {
@@ -638,9 +646,21 @@ impl RollTab {
                 self.items = (0..self.count.min(left.len())).map(|_| left.swap_remove(random(left.len()))).collect();
             }
         });
-        for i in &self.items {
-            ui.label(format!("\u{2022} {i}"));
-        }
+        ui.add_space(8.0);
+        // Large pictures, so the whole team can read them from a stream.
+        let store = g.store.as_ref().ok();
+        ui.horizontal_wrapped(|ui| {
+            for i in &self.items {
+                let (area, _) = ui.allocate_exact_size(Vec2::new(190.0, 132.0), Sense::hover());
+                ui.painter().rect_filled(area, 6.0, ui.visuals().faint_bg_color);
+                let slot = Rect::from_min_size(area.min + Vec2::splat(6.0), Vec2::new(178.0, 94.0));
+                ui.painter().rect_filled(slot, 4.0, Color32::BLACK);
+                if let Some(icon) = store.and_then(|s| s.iter().find(|x| x.name == *i)).and_then(|x| x.tiers.first()).and_then(|t| t.icon.clone()) {
+                    album.icon(ui, &g.data, &Key::Icon(icon), slot.shrink(3.0));
+                }
+                ui.painter().text(area.center_bottom() - Vec2::new(0.0, 16.0), Align2::CENTER_CENTER, i, FontId::proportional(14.0), ui.visuals().strong_text_color());
+            }
+        });
         use_it
     }
 }
@@ -663,6 +683,20 @@ fn find_section<'a>(guide: &'a str, title: &str) -> &'a str {
     guide.split("\n## ").find_map(|s| s.strip_prefix(title)?.strip_prefix('\n')).unwrap_or_default()
 }
 
+/// One point of a list. A name in bold at its start stays bold.
+pub fn bullet(ui: &mut Ui, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label("\u{2022}");
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let mut job = egui::text::LayoutJob::default();
+        let (name, rest) = text.strip_prefix("**").and_then(|s| s.split_once("**")).unwrap_or(("", text));
+        job.append(name, 0.0, egui::TextFormat::simple(font.clone(), ui.visuals().strong_text_color()));
+        job.append(rest, 0.0, egui::TextFormat::simple(font, ui.visuals().text_color()));
+        ui.add(egui::Label::new(job).wrap());
+    });
+}
+
 /// Draws the bits of markdown the guide uses: bold lines, lists and one kind of table.
 // worlds smallest markdown parser. do not feed it real markdown
 fn markdown(ui: &mut Ui, text: &str, salt: &str) {
@@ -682,22 +716,7 @@ fn markdown(ui: &mut Ui, text: &str, salt: &str) {
                 });
             }
         } else if let Some(item) = line.strip_prefix("- ") {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.label("\u{2022} ");
-                match item.strip_prefix("**").and_then(|s| s.split_once("**")) {
-                    Some((name, rest)) => {
-                        ui.strong(name);
-                        ui.label(rest);
-                    }
-                    None => {
-                        ui.label(item);
-                    }
-                }
-            });
-        } else if let Some(head) = line.strip_prefix("**").and_then(|s| s.strip_suffix("**")) {
-            ui.add_space(6.0);
-            ui.label(RichText::new(head).strong().color(Color32::from_rgb(230, 180, 90)));
+            bullet(ui, item);
         } else if !line.trim().is_empty() {
             ui.label(line);
         }
@@ -727,127 +746,393 @@ const BAGS: [&[Walk]; 4] = [
     ],
 ];
 
-/// The three things in each player's hands, with the game's pictures.
-fn bags(ui: &mut Ui, g: &Game, album: &mut Album, team: usize) {
+/// The three things in one player's hands, with the game's pictures.
+fn bag(ui: &mut Ui, g: &Game, album: &mut Album, title: &str, who: &str, items: &[&str; 3]) {
     let store = g.store.as_ref().ok();
-    for (title, players) in BAGS[team.min(3)] {
-        ui.add_space(6.0);
-        ui.label(RichText::new(*title).strong().color(Color32::from_rgb(230, 180, 90)));
-        ui.horizontal_wrapped(|ui| {
-            for (who, items) in *players {
-                let (area, _) = ui.allocate_exact_size(Vec2::new(272.0, 104.0), Sense::hover());
-                ui.painter().rect_filled(area, 6.0, ui.visuals().faint_bg_color);
-                ui.painter().text(area.min + Vec2::new(10.0, 12.0), Align2::LEFT_CENTER, who, FontId::proportional(14.0), ui.visuals().strong_text_color());
-                for (i, item) in items.iter().enumerate() {
-                    let slot = Rect::from_min_size(area.min + Vec2::new(6.0 + 88.0 * i as f32, 24.0), Vec2::new(84.0, 58.0));
-                    ui.painter().rect_filled(slot, 4.0, Color32::BLACK);
-                    if let Some(icon) = store.and_then(|s| s.iter().find(|x| x.name == *item)).and_then(|x| x.tiers.first()).and_then(|t| t.icon.clone()) {
-                        album.icon(ui, &g.data, &Key::Icon(icon), slot.shrink(3.0));
-                    }
-                    let short = item.replace(" Projector", "").replace("Ghost ", "").replace(" Reader", "");
-                    ui.painter().text(slot.center_bottom() + Vec2::new(0.0, 11.0), Align2::CENTER_CENTER, short, FontId::proportional(11.5), ui.visuals().text_color());
-                }
-            }
-        });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(who).strong().size(15.0));
+        ui.label(RichText::new(title).color(GOLD));
+    });
+    let wide = ((ui.available_width() - 12.0) / 3.0).min(150.0);
+    let (area, _) = ui.allocate_exact_size(Vec2::new(wide * 3.0 + 12.0, wide * 0.62 + 20.0), Sense::hover());
+    for (i, item) in items.iter().enumerate() {
+        let slot = Rect::from_min_size(area.min + Vec2::new((wide + 6.0) * i as f32, 0.0), Vec2::new(wide, wide * 0.62));
+        ui.painter().rect_filled(slot, 4.0, Color32::BLACK);
+        if let Some(icon) = store.and_then(|s| s.iter().find(|x| x.name == *item)).and_then(|x| x.tiers.first()).and_then(|t| t.icon.clone()) {
+            album.icon(ui, &g.data, &Key::Icon(icon), slot.shrink(3.0));
+        }
+        let short = item.replace(" Projector", "").replace("Ghost ", "").replace(" Reader", "");
+        ui.painter().text(slot.center_bottom() + Vec2::new(0.0, 11.0), Align2::CENTER_CENTER, short, FontId::proportional(12.0), ui.visuals().text_color());
     }
 }
 
-/// Moving drawings that belong to a section, two in a row when they fit.
-fn drawings(ui: &mut Ui, title: &str) {
+/// Moving drawings that belong to a section.
+fn drawings(title: &str) -> Vec<Drawing> {
     let items: &[(&str, usize)] = match title {
         "Placement" => &[("D.O.T.S. Projector", 0), ("D.O.T.S. Projector", 1), ("D.O.T.S. Projector", 2), ("Crucifix", 1)],
-        "Objectives fast" => &[("Motion Sensor", 1), ("Parabolic Microphone", 1), ("Salt", 0), ("Incense", 1)],
+        "Objectives fast" => &[("Motion Sensor", 1), ("Parabolic Microphone", 1), ("Incense", 1)],
         "How the ghost decides" => &[("EMF Reader", 1), ("Spirit Box", 1), ("Thermometer", 1)],
         "Everyone" => &[("Sanity Medication", 0), ("Firelight", 1)],
         _ => &[],
     };
-    let wide = if ui.available_width() > 640.0 { (ui.available_width() - 12.0) / 2.0 } else { ui.available_width() };
-    let size = Vec2::new(wide, 180.0);
-    let ghosts = haunt::for_section(title);
-    ui.horizontal_wrapped(|ui| {
-        for n in 0..items.len() + ghosts.len() {
-            ui.allocate_ui(Vec2::new(wide, 222.0), |ui| ui.vertical(|ui| {
-                ui.set_width(wide);
-                ui.set_min_height(222.0);
-                let says = match items.get(n) {
-                    Some((item, tier)) => demo::show(ui, item, *tier, &demo::Look { emf: 5, pill: 30 }, size),
-                    None => haunt::show(ui, ghosts[n - items.len()], size),
-                };
-                ui.label(RichText::new(says).size(13.0));
-            }));
-        }
+    items.iter().map(|i| Drawing::Item(i.0, i.1)).chain(haunt::for_section(title).iter().map(|g| Drawing::Ghost(*g))).collect()
+}
+
+#[derive(Clone, Copy)]
+enum Drawing {
+    Item(&'static str, usize),
+    Ghost(i32),
+}
+
+fn draw(ui: &mut Ui, d: Drawing) {
+    let wide = ui.available_width();
+    let size = Vec2::new(wide, (wide * 0.36).clamp(130.0, 180.0));
+    let says = match d {
+        Drawing::Item(item, tier) => demo::show(ui, item, tier, &demo::Look { emf: 5, pill: 30 }, size),
+        Drawing::Ghost(g) => haunt::show(ui, g, size),
+    };
+    // Two lines are kept free, so that nothing moves when the text changes.
+    ui.allocate_ui(Vec2::new(wide, 32.0), |ui| {
+        ui.set_min_height(32.0);
+        ui.label(RichText::new(says).size(13.0));
     });
 }
+
+/// One page of the guide: its section in the text, its name in the list, and what it answers.
+struct Topic {
+    group: &'static str,
+    section: &'static str,
+    name: &'static str,
+    about: &'static str,
+}
+
+const fn topic(group: &'static str, section: &'static str, name: &'static str, about: &'static str) -> Topic {
+    Topic { group, section, name, about }
+}
+
+/// The first page follows the team size and the last one is made of checked claims, so those two have no section.
+const PLAN: &str = "";
+const MYTHS: &str = "?";
+const TOPICS: [Topic; 10] = [
+    topic("Your game", PLAN, "My plan", "What to carry and who does what"),
+    topic("Your game", "Objectives fast", "Objectives fast", "Finish them in the best order"),
+    topic("Your game", "Placement", "Where to put things", "D.O.T.S, camera, book, crucifix"),
+    topic("The ghost", "Ghost events", "Ghost events", "When they start, how to ask for one"),
+    topic("The ghost", "How the ghost decides", "How it thinks", "Hunts, evidence chances, cold"),
+    topic("The ghost", "Ghosts that change with team size", "Ghosts and team size", "Who is worse in a group"),
+    topic("Harder games", "Zero evidence", "Zero evidence", "Find it without any evidence"),
+    topic("Harder games", "By difficulty", "By difficulty", "What changes from Amateur up"),
+    topic("Good to know", "Everyone", "Sanity and basics", "How fast you lose sanity"),
+    topic("Good to know", MYTHS, "True or false?", "What players say, checked"),
+];
+
+const BLUE: Color32 = Color32::from_rgb(120, 185, 255);
+const GREEN: Color32 = Color32::from_rgb(120, 210, 130);
+const GOLD: Color32 = Color32::from_rgb(230, 180, 90);
 
 #[derive(Default)]
 pub struct GuideTab {
     team: usize,
+    topic: usize,
+    find: String,
+    /// Which answers the claims page shows.
+    answer: Option<crate::myth::Answer>,
+    /// The picked page starts at its top.
+    fresh: bool,
+}
+
+/// A page in blocks: what comes before the first bold line, then each bold line with its text.
+fn blocks(text: &str) -> Vec<(&str, String)> {
+    let mut out: Vec<(&str, String)> = vec![("", String::new())];
+    for line in text.lines() {
+        match line.strip_prefix("**").and_then(|s| s.strip_suffix("**")) {
+            Some(head) => out.push((head, String::new())),
+            None => {
+                let last = &mut out.last_mut().unwrap().1;
+                last.push_str(line);
+                last.push('\n');
+            }
+        }
+    }
+    out.retain(|b| !b.1.trim().is_empty());
+    out
+}
+
+fn text_card(ui: &mut Ui, head: &str, body: &str, salt: &str) {
+    card(ui, |ui| {
+        let c = match head {
+            "What the game does" => BLUE,
+            "What to do" => GREEN,
+            _ => GOLD,
+        };
+        if !head.is_empty() {
+            ui.label(RichText::new(head).strong().size(15.0).color(c));
+        }
+        markdown(ui, body, salt);
+    });
+}
+
+/// The lines with all of these words, and the page they are on.
+fn hits(find: &str, team: usize) -> Vec<(usize, &'static str)> {
+    let words: Vec<String> = find.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    let fits = |l: &str| {
+        let l = l.to_lowercase();
+        words.iter().all(|w| l.contains(w.as_str()))
+    };
+    let mut out = Vec::new();
+    for (n, t) in TOPICS.iter().enumerate() {
+        if t.section == MYTHS {
+            out.extend(crate::myth::ALL.iter().filter(|m| fits(&format!("{} {}", m.claim, m.why))).map(|m| (n, m.claim)));
+        } else {
+            let text = section(if t.section == PLAN { TEAMS[team] } else { t.section });
+            out.extend(text.lines().filter(|l| (l.starts_with("- ") || l.starts_with('|') && !l.starts_with("|--")) && fits(l)).map(|l| (n, l)));
+        }
+    }
+    out
 }
 
 impl GuideTab {
+    /// Moves to another page. Used by the shortcuts too.
+    pub fn go(&mut self, by: isize) {
+        self.find.clear();
+        self.open((self.topic as isize + by).clamp(0, TOPICS.len() as isize - 1) as usize);
+    }
+    pub fn size(&mut self, by: isize) {
+        self.team = (self.team as isize + by).rem_euclid(TEAMS.len() as isize) as usize;
+    }
+    fn open(&mut self, n: usize) {
+        self.topic = n;
+        self.fresh = true;
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn show(&mut self, ui: &mut Ui, g: &Game, album: &mut Album, map: &Map, d: &Difficulty, blood_moon: bool, picked: &[(i32, bool)]) {
-        ui.horizontal_wrapped(|ui| {
-            for (i, name) in TEAMS.into_iter().enumerate() {
-                ui.selectable_value(&mut self.team, i, RichText::new(name).size(15.0));
-            }
-        });
-        // The numbers for what is picked on the left.
-        let rate = rules::drain(map.size, d, blood_moon, self.team == 0);
-        let line = if d.start_sanity > 50 && rate > 0.0 {
-            let s = ((d.start_sanity - 50) as f32 / rate).round() as i32;
-            format!("{}:{:02} in the dark until you are at 50%", s / 60, s % 60)
-        } else {
-            "you start at 50% or lower, so it can hunt right away".to_owned()
-        };
-        ui.label(RichText::new(line).strong().size(17.0));
-        ui.weak(format!("{}, {}{}. One pill gives +{}, which is +{:.0} on the average.",
-            map.name, d.name, if blood_moon { ", Blood Moon" } else { "" }, d.pill, d.pill as f32 / (self.team + 1) as f32));
-        ui.separator();
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            // Long lines are hard to follow.
-            ui.set_max_width(ui.available_width().min(860.0));
-            // The objectives of this contract, spread over the team.
-            let plan = gear::fast_plan(picked, &g.board, self.team);
-            if !plan.is_empty() {
-                egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(6.0).inner_margin(12.0).show(ui, |ui| {
-                    ui.label(RichText::new("Your objectives, fastest order").strong().size(16.0));
-                    for (when, lines) in plan {
-                        ui.label(RichText::new(when).strong());
-                        for l in lines {
-                            ui.label(format!("\u{2022} {l}"));
-                        }
-                    }
-                    let open: Vec<i32> = picked.iter().filter(|p| !p.1).map(|p| p.0).collect();
-                    for t in gear::together(&open) {
-                        ui.colored_label(Color32::from_rgb(120, 200, 130), t);
-                    }
-                });
-                ui.add_space(8.0);
-            } else if picked.is_empty() {
-                ui.weak("Pick your 3 objectives on the Objectives tab, and their fastest order shows up here.");
-            }
-            let wide = ui.available_width().min(620.0);
-            let says = haunt::plan(ui, self.team, Vec2::new(wide, 220.0));
-            ui.label(RichText::new(says).strong());
-            bags(ui, g, album, self.team);
-            markdown(ui, section(TEAMS[self.team]), "team");
-            for title in ["Objectives fast", "Ghost events", "Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"] {
-                ui.add_space(10.0);
-                egui::CollapsingHeader::new(RichText::new(title).strong().size(16.0)).default_open(false)
-                    .show(ui, |ui| {
-                        drawings(ui, title);
-                        markdown(ui, section(title), title);
-                    });
-            }
-            ui.add_space(10.0);
-            egui::CollapsingHeader::new(RichText::new("True or false?").strong().size(16.0)).default_open(true).show(ui, |ui| {
-                ui.weak("Things players often say, checked in the game's code.");
-                crate::myth::show(ui, None);
+        let wide = ui.available_width() > 760.0;
+        if wide {
+            egui::Panel::left("guide list").resizable(false).exact_size(232.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("guide list").auto_shrink(false).show(ui, |ui| self.list(ui));
             });
-            ui.add_space(8.0);
-            ui.weak("\"What the game does\" is read from the game files. \"What to do\" is advice built on it, not tested in matches.");
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                for (n, t) in TOPICS.iter().enumerate() {
+                    if ui.selectable_label(self.topic == n && self.find.is_empty(), t.name).clicked() {
+                        self.find.clear();
+                        self.open(n);
+                    }
+                }
+            });
+            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find in the guide"));
+            ui.separator();
+        }
+        // Every page has its own place, so nothing moves when another one opens.
+        let mut area = egui::ScrollArea::vertical().id_salt(("guide", self.topic, self.find.is_empty())).auto_shrink(false);
+        if std::mem::take(&mut self.fresh) {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        area.show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin { left: if wide { 12 } else { 0 }, right: 12, top: 4, bottom: 12 }).show(ui, |ui| {
+                if self.find.trim().is_empty() {
+                    self.page(ui, g, album, map, d, blood_moon, picked);
+                } else {
+                    self.found(ui);
+                }
+            });
         });
     }
+
+    // table of contents, aka the only organised thing in this repo
+    fn list(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find in the guide").desired_width(178.0));
+            if !self.find.is_empty() && ui.button("x").on_hover_text("clear").clicked() {
+                self.find.clear();
+            }
+        });
+        let mut group = "";
+        for (n, t) in TOPICS.iter().enumerate() {
+            if t.group != group {
+                group = t.group;
+                ui.add_space(8.0);
+                ui.label(RichText::new(group).size(12.0).color(ui.visuals().weak_text_color()));
+            }
+            let on = self.topic == n && self.find.is_empty();
+            let (area, touch) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+            let v = ui.style().interact_selectable(&touch, on);
+            if on || touch.hovered() {
+                ui.painter().rect_filled(area, 6.0, if on { ui.visuals().selection.bg_fill } else { v.weak_bg_fill });
+            }
+            let strong = if on { Color32::WHITE } else { ui.visuals().strong_text_color() };
+            ui.painter().text(area.left_top() + Vec2::new(10.0, 13.0), Align2::LEFT_CENTER, t.name, FontId::proportional(15.0), strong);
+            ui.painter().text(area.left_top() + Vec2::new(10.0, 30.0), Align2::LEFT_CENTER, t.about, FontId::proportional(12.0), if on { Color32::from_gray(225) } else { Color32::from_gray(150) });
+            if touch.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.find.clear();
+                self.open(n);
+            }
+        }
+    }
+
+    fn found(&mut self, ui: &mut Ui) {
+        let all = hits(&self.find, self.team);
+        ui.label(RichText::new(match all.len() {
+            0 => "Nothing found. Try one word, like salt or crucifix.".to_owned(),
+            1 => "1 line".to_owned(),
+            n => format!("{n} lines"),
+        }).strong().size(17.0));
+        ui.add_space(6.0);
+        let mut to = None;
+        for (n, t) in TOPICS.iter().enumerate() {
+            let lines: Vec<&str> = all.iter().filter(|h| h.0 == n).map(|h| h.1).collect();
+            if lines.is_empty() {
+                continue;
+            }
+            ui.add_space(6.0);
+            card(ui, |ui| {
+                if ui.link(RichText::new(t.name).strong().size(15.0)).on_hover_text("open this page").clicked() {
+                    to = Some(n);
+                }
+                if t.section == MYTHS {
+                    // Never without its answer, most of them are false.
+                    crate::myth::ALL.iter().filter(|m| lines.contains(&m.claim)).for_each(|m| crate::myth::line(ui, m));
+                    return;
+                }
+                for l in lines {
+                    // Rows of a table and claims become ordinary lines here.
+                    let l = l.strip_prefix("- ").map_or_else(|| l.trim_matches('|').split('|').map(str::trim).collect::<Vec<_>>().join(", "), str::to_owned);
+                    bullet(ui, &l);
+                }
+            });
+        }
+        if let Some(n) = to {
+            self.find.clear();
+            self.open(n);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn page(&mut self, ui: &mut Ui, g: &Game, album: &mut Album, map: &Map, d: &Difficulty, blood_moon: bool, picked: &[(i32, bool)]) {
+        let t = &TOPICS[self.topic];
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(t.name).strong().size(23.0));
+            ui.add_space(10.0);
+            if t.section == PLAN {
+                self.players(ui);
+            } else if t.section == MYTHS {
+                self.answers(ui);
+            } else {
+                ui.colored_label(BLUE, "Blue");
+                ui.weak("is read from the game files,");
+                ui.colored_label(GREEN, "green");
+                ui.weak("is advice built on it, not tested in matches.");
+            }
+        });
+        ui.add_space(6.0);
+        match t.section {
+            PLAN => self.plan(ui, g, album, map, d, blood_moon, picked),
+            MYTHS => self.claims(ui),
+            title => {
+                let (pictures, texts) = (drawings(title), blocks(section(title)));
+                // A table does not fit in a narrow column.
+                let most = if section(title).contains("\n|") { 2 } else { 3 };
+                let cols = flow::columns(ui, 400.0, most);
+                flow::flow(ui, title, cols, pictures.len() + texts.len(), &mut |ui, n| match pictures.get(n) {
+                    Some(p) => draw(ui, *p),
+                    None => {
+                        let (head, body) = &texts[n - pictures.len()];
+                        text_card(ui, head, body, &format!("{title}{n}"));
+                    }
+                });
+            }
+        }
+    }
+
+    fn players(&mut self, ui: &mut Ui) {
+        for (i, name) in TEAMS.into_iter().enumerate() {
+            ui.selectable_value(&mut self.team, i, RichText::new(format!("  {name}  ")).size(16.0)).on_hover_text("A / D");
+        }
+    }
+
+    fn answers(&mut self, ui: &mut Ui) {
+        use crate::myth::{self, Answer};
+        for (which, name) in [(None, "All"), (Some(Answer::True), "True"), (Some(Answer::False), "False"), (Some(Answer::Partly), "Partly")] {
+            let n = myth::ALL.iter().filter(|m| which.is_none_or(|w| w == m.answer)).count();
+            ui.selectable_value(&mut self.answer, which, format!("{name} ({n})"));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn plan(&mut self, ui: &mut Ui, g: &Game, album: &mut Album, map: &Map, d: &Difficulty, blood_moon: bool, picked: &[(i32, bool)]) {
+        // The numbers for what is picked on the left.
+        let rate = rules::drain(map.size, d, blood_moon, self.team == 0);
+        let time = if d.start_sanity > 50 && rate > 0.0 {
+            let s = ((d.start_sanity - 50) as f32 / rate).round() as i32;
+            (format!("{}:{:02}", s / 60, s % 60), "in the dark until 50% sanity")
+        } else {
+            ("now".to_owned(), "you start low, it can hunt right away")
+        };
+        let average = (format!("+{:.0}%", d.pill as f32 / (self.team + 1) as f32), "from one pill, on the team average");
+        let stats: Vec<_> = [time, (format!("+{}%", d.pill), "from one pill, for one player"), average].into_iter().take(if self.team == 0 { 2 } else { 3 }).collect();
+        let place = format!("{}, {}{}. Change them on the left.", map.name, d.name, if blood_moon { ", Blood Moon" } else { "" });
+        let team = self.team;
+        let bags: Vec<_> = BAGS[team].iter().flat_map(|(title, players)| players.iter().map(move |(who, items)| (*title, *who, items))).collect();
+        // What only repeats the pictures is left out.
+        let texts: Vec<_> = blocks(section(TEAMS[team])).into_iter().filter(|b| !b.0.starts_with("One trip")).collect();
+        let cols = flow::columns(ui, 400.0, 3);
+        flow::flow(ui, TEAMS[team], cols, 3 + bags.len() + texts.len(), &mut |ui, n| match n {
+            0 => {
+                let wide = ui.available_width();
+                let says = haunt::plan(ui, team, Vec2::new(wide, (wide * 0.38).clamp(150.0, 210.0)));
+                ui.allocate_ui(Vec2::new(wide, 34.0), |ui| {
+                    ui.set_min_height(34.0);
+                    ui.label(RichText::new(says).strong());
+                });
+            }
+            1 => card(ui, |ui| {
+                for (big, small) in &stats {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(big).strong().size(19.0));
+                        ui.label(*small);
+                    });
+                }
+                ui.weak(&place);
+            }),
+            2 => objectives(ui, g, picked, team),
+            n if n < 3 + bags.len() => {
+                let (title, who, items) = bags[n - 3];
+                card(ui, |ui| bag(ui, g, album, title, who, items));
+            }
+            n => {
+                let (head, body) = &texts[n - 3 - bags.len()];
+                text_card(ui, head, body, &format!("plan{n}"));
+            }
+        });
+    }
+
+    fn claims(&mut self, ui: &mut Ui) {
+        let list: Vec<_> = crate::myth::ALL.iter().filter(|m| self.answer.is_none_or(|w| w == m.answer)).collect();
+        let cols = flow::columns(ui, 360.0, 3);
+        flow::flow(ui, ("myths", list.len()), cols, list.len(), &mut |ui, n| card(ui, |ui| crate::myth::line(ui, list[n])));
+    }
+}
+
+/// The objectives of this contract, spread over the team.
+fn objectives(ui: &mut Ui, g: &Game, picked: &[(i32, bool)], team: usize) {
+    let plan = gear::fast_plan(picked, &g.board, team);
+    card(ui, |ui| {
+        ui.label(RichText::new("Your objectives, fastest order").strong().size(15.0).color(GOLD));
+        if plan.is_empty() {
+            ui.label(if picked.is_empty() { "Pick your 3 on the Objectives tab. Then this shows who does what, and when." } else { "All done. Get out alive." });
+        }
+        for (when, lines) in plan {
+            ui.add_space(4.0);
+            ui.label(RichText::new(when).strong());
+            lines.iter().for_each(|l| bullet(ui, l));
+        }
+        let open: Vec<i32> = picked.iter().filter(|p| !p.1).map(|p| p.0).collect();
+        for t in gear::together(&open) {
+            ui.colored_label(GREEN, t);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -859,6 +1144,20 @@ mod tests {
         for title in TEAMS.into_iter().chain(["Placement", "How the ghost decides", "Zero evidence", "Ghosts that change with team size", "By difficulty", "Everyone"]) {
             assert!(section(title).len() > 100, "{title}");
         }
+    }
+
+    #[test]
+    fn every_page_has_text() {
+        for t in TOPICS.iter().filter(|t| t.section != PLAN && t.section != MYTHS) {
+            assert!(section(t.section).len() > 100, "{}", t.name);
+        }
+        // No section is left out of the list.
+        for head in GUIDE.split("\n## ").skip(1).filter_map(|s| s.lines().next()) {
+            assert!(TEAMS.contains(&head) || TOPICS.iter().any(|t| t.section == head), "{head}");
+        }
+        assert_eq!(blocks("before\n**One**\n- a\n**Two**\n- b\n"), [("", "before\n".to_owned()), ("One", "- a\n".to_owned()), ("Two", "- b\n".to_owned())]);
+        assert!(hits("Crucifix walls", 0).len() > 1);
+        assert!(hits("qqqq", 0).is_empty());
     }
 
     #[test]

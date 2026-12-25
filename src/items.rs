@@ -126,6 +126,42 @@ pub fn pictures(name: &str, tier: usize) -> Vec<(Key, &'static str)> {
     }
 }
 
+/// The evidence an item finds.
+pub fn finds(name: &str) -> Option<Evidence> {
+    Some(match name {
+        "EMF Reader" => Evidence::Emf,
+        "Spirit Box" => Evidence::SpiritBox,
+        "UV Light" => Evidence::Ultraviolet,
+        "Video Camera" => Evidence::Orb,
+        "Ghost Writing Book" => Evidence::Writing,
+        "Thermometer" => Evidence::Freezing,
+        "D.O.T.S. Projector" => Evidence::Dots,
+        _ => return None,
+    })
+}
+
+/// Ghosts that react to an item in their own way.
+pub fn special(name: &str) -> &'static [(&'static str, &'static str)] {
+    match name {
+        "Salt" => &[("Wraith", "never steps in it"), ("Gallu", "gets angry, and does not step in it while angry")],
+        "Incense" => &[("Spirit", "cannot hunt for 180 s, others 90 s"), ("Demon", "cannot hunt for only 60 s"), ("Moroi", "is blind for 7 s in a hunt, others 5 s"),
+            ("Yurei", "stays in its room for 90 s"), ("Gallu", "gets angry")],
+        "Crucifix" => &[("Demon", "the crucifix reaches 1.5 times as far"), ("Gallu", "gets angry. It reaches less far then, and further when the Gallu is tired")],
+        "Parabolic Microphone" | "Sound Recorder" => &[("Banshee", "1 in 3 of its sounds is a scream"), ("Myling", "makes sounds more often"), ("Moroi", "curses who hears it")],
+        "Spirit Box" => &[("Deogen", "heavy breathing, 1 in 3, when you are within 1 m"), ("Moroi", "curses who gets an answer")],
+        "Firelight" | "Igniter" => &[("Onryo", "a flame within 4 m stops its hunt. The third one it blows out can start one")],
+        "UV Light" => &[("Obake", "1 in 6 of its prints has six fingers, and 1 in 4 times it leaves none")],
+        "D.O.T.S. Projector" => &[("Goryo", "only shows with nobody in its room, so film it")],
+        "Video Camera" => &[("The Mimic", "always shows Ghost Orb too"), ("Goryo", "you only see its D.O.T.S through a camera")],
+        "Thermometer" => &[("Hantu", "faster in cold rooms, slower in warm ones")],
+        "EMF Reader" => &[("Wraith", "leaves a reading where it teleports to"), ("Phantom", "leaves a reading where it walks to a player"), ("The Twins", "touch two things at once")],
+        "Ghost Writing Book" => &[("Shade", "never writes with someone in its room")],
+        "Sanity Medication" => &[("Moroi", "a pill takes its curse away")],
+        "Flashlight" | "Head Gear" => &[("Raiju", "it flickers from 15 m away, others 10 m. The Raiju is faster near it in a hunt")],
+        _ => &[],
+    }
+}
+
 /// Sounds that belong to an item.
 pub fn sounds(name: &str, tier: usize) -> &'static [(Kind, &'static str)] {
     match (name, tier) {
@@ -150,6 +186,8 @@ mod tests {
     fn every_item_is_explained() {
         for i in ALL {
             let x = about(i).unwrap_or_else(|| panic!("{i}"));
+            // What it finds or who reacts to it is only named for real ghosts.
+            assert!(special(i).iter().all(|g| !g.0.is_empty() && !g.1.is_empty()));
             assert!(!x.what.is_empty() && !x.how.is_empty() && x.tiers.iter().all(|t| !t.is_empty()), "{i}");
         }
         assert!(about("Something new").is_none());

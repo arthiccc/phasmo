@@ -245,6 +245,8 @@ const LARGE: usize = 900;
 
 #[derive(Default)]
 pub struct CollectTab {
+    /// Larger, with the text on how to get each.
+    detail: bool,
     set: usize,
     find: String,
     missing: bool,
@@ -302,6 +304,7 @@ impl CollectTab {
             ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("find").desired_width(150.0));
             ui.checkbox(&mut self.missing, "only what I miss");
             ui.checkbox(&mut self.always, "hide events, streams and staff");
+            ui.checkbox(&mut self.detail, "show how to get them").on_hover_text("Larger, with the text. Without it all of them fit on one screen, and the text shows when you point at one.");
         });
         let (have, total) = counts[self.set];
         ui.add(egui::ProgressBar::new(have as f32 / total.max(1) as f32).text(format!("{have} of {total}")).desired_height(16.0));
@@ -319,9 +322,22 @@ impl CollectTab {
         let gap = 8.0;
         // Cards are wide, everything else is about square.
         let (least, picture) = if self.set == 0 { (190.0, 0.56) } else { (170.0, 0.75) };
-        let across = ((ui.available_width() - 12.0 + gap) / (least + gap)).floor().max(1.0);
-        let wide = ((ui.available_width() - 12.0 + gap) / across - gap).floor();
-        let size = Vec2::new(wide, wide * picture + if self.set > 3 { 46.0 } else { 92.0 });
+        let room = ui.available_size() - Vec2::new(12.0, 4.0);
+        let fit = |least: f32| ((room.x + gap) / (least + gap)).floor().max(1.0);
+        let size = |across: f32, small: bool| {
+            let wide = ((room.x + gap) / across - gap).floor();
+            Vec2::new(wide, wide * picture + if small { 40.0 } else if self.set > 3 { 46.0 } else { 92.0 })
+        };
+        let mut across = fit(least);
+        if !self.detail {
+            // As large as they can be with all of them on the screen.
+            let most = fit(92.0);
+            while across < most && (rows.len() as f32 / across).ceil() * (size(across, true).y + gap) > room.y {
+                across += 1.0;
+            }
+        }
+        let size = size(across, !self.detail);
+        let wide = size.x;
         let across = across as usize;
         ui.spacing_mut().item_spacing = Vec2::splat(gap);
         egui::ScrollArea::vertical().id_salt(self.set).auto_shrink(false).show_rows(ui, size.y, rows.len().div_ceil(across), |ui, range| {
@@ -345,7 +361,7 @@ impl CollectTab {
         let touch = ui.interact(frame, ui.scope_id().with(&i.key), Sense::click());
         let studio = self.studio.as_mut().unwrap();
         let note = |ui: &Ui, text: &str| {
-            ui.painter().text(frame.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0), ui.visuals().weak_text_color());
+            ui.painter().with_clip_rect(frame.intersect(ui.clip_rect())).text(frame.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0), ui.visuals().weak_text_color());
         };
         match i.art.main.as_ref().map(|a| studio.get(a, if self.set == 0 { THUMB * 3 / 2 } else { THUMB })) {
             None => note(ui, "no picture in the game files"),
@@ -364,7 +380,7 @@ impl CollectTab {
                     ui.painter().rect_filled(b, 3.0, Color32::from_black_alpha(170));
                     ui.painter().galley(b.min + Vec2::new(4.0, 1.0), g, Color32::WHITE);
                 }
-                if touch.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if touch.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{}\n{}: {}", i.name, tag(i.when).1, i.how)).clicked() {
                     self.open = Some(Open { key: i.key.clone(), turned: (0.0, 0.0), drawn: None });
                 }
             }
@@ -373,8 +389,22 @@ impl CollectTab {
         let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(&i.key).max_rect(text).layout(egui::Layout::top_down(egui::Align::Min)));
         ui.set_clip_rect(text.intersect(ui.clip_rect()));
         ui.spacing_mut().item_spacing.y = 2.0;
-        if ui.checkbox(&mut on, RichText::new(&i.name).strong()).on_hover_text(&i.name).changed() {
+        let hint = format!("{}\n{}: {}", i.name, tag(i.when).1, i.how);
+        let ticked = ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let r = ui.checkbox(&mut on, "").on_hover_text(&hint);
+            let name = egui::Label::new(RichText::new(&i.name).strong().size(if self.detail { 14.0 } else { 11.0 })).wrap().selectable(false).sense(Sense::click());
+            let name = ui.add(name).on_hover_text(&hint);
+            if name.clicked() {
+                on = !on;
+            }
+            r.changed() || name.clicked()
+        }).inner;
+        if ticked {
             if on { self.have.insert(i.key.clone()); } else { self.have.remove(&i.key); }
+        }
+        if !self.detail {
+            return;
         }
         let (colour, word) = tag(i.when);
         let mut job = egui::text::LayoutJob::default();

@@ -53,21 +53,31 @@ pub const ALL: &[Myth] = &[
     m(&[], "Below 50% sanity it hunts right away.", False, "Each time it decides, it is only a 1 in 10 chance. 25 points lower it is 1 in 6."),
 ];
 
-/// The lines about these ghosts, or all of them.
+/// The lines about this ghost.
 // ur friend with 800 hours is about to be very quiet
-pub fn show(ui: &mut Ui, ghost: Option<i32>) {
-    for x in ALL.iter().filter(|x| ghost.is_none_or(|g| x.ghosts.contains(&g))) {
-        let (word, c) = match x.answer {
-            True => ("TRUE", Color32::from_rgb(90, 225, 120)),
-            False => ("FALSE", Color32::from_rgb(235, 90, 80)),
-            Partly => ("PARTLY", Color32::from_rgb(240, 185, 80)),
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(word).strong().color(c));
+pub fn show(ui: &mut Ui, ghost: i32) {
+    for x in ALL.iter().filter(|x| x.ghosts.contains(&ghost)) {
+        line(ui, x);
+    }
+}
+
+/// The answer in front, then the claim with the reason under it.
+pub fn line(ui: &mut Ui, x: &Myth) {
+    use eframe::egui::{vec2, Align2, FontId, Sense};
+    let (word, c) = match x.answer {
+        True => ("TRUE", Color32::from_rgb(90, 225, 120)),
+        False => ("FALSE", Color32::from_rgb(235, 90, 80)),
+        Partly => ("PARTLY", Color32::from_rgb(240, 185, 80)),
+    };
+    ui.horizontal_top(|ui| {
+        let (tag, _) = ui.allocate_exact_size(vec2(58.0, 20.0), Sense::hover());
+        ui.painter().rect_filled(tag, 4.0, c.gamma_multiply(0.18));
+        ui.painter().text(tag.center(), Align2::CENTER_CENTER, word, FontId::proportional(12.5), c);
+        ui.vertical(|ui| {
             ui.label(RichText::new(x.claim).strong());
             ui.label(x.why);
         });
-    }
+    });
 }
 
 pub fn about(ghost: i32) -> bool {

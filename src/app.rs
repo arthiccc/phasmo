@@ -5,6 +5,7 @@ use crate::rules::{self, Mark};
 use crate::sound::Sound;
 use crate::voice::Voices;
 use crate::gear::{self, BoardTab, StoreTab};
+use crate::flow;
 use crate::photo::{self, Album, Key as Shot};
 use crate::collect::CollectTab;
 use crate::speech::SpeechTab;
@@ -101,7 +102,7 @@ fn hotkeys() -> Vec<(HotKey, Pressed)> {
 
 const TABS: [(Tab, &str); 9] = [(Tab::Ghosts, "Ghosts"), (Tab::Board, "Objectives"), (Tab::Map, "Map"), (Tab::Store, "Store"), (Tab::Media, "Media money"), (Tab::Roll, "Random"), (Tab::Speech, "Speech"), (Tab::Collect, "Collection"), (Tab::Guide, "Team guide")];
 
-const HELP: [(&str, &[(&str, &str)]); 5] = [
+const HELP: [(&str, &[(&str, &str)]); 6] = [
     ("Anywhere, also while you play", &[
         ("F1 / Ctrl+F1", "hunt / cursed hunt start"),
         ("F2", "hunt end"),
@@ -126,6 +127,7 @@ const HELP: [(&str, &[(&str, &str)]); 5] = [
     ("Ghosts tab", &[("W / S", "pick a ghost"), ("D", "rule out the picked ghost")]),
     ("Map tab", &[("W / S", "floor up / down"), ("A / D", "what to place"), ("Shift+A / Shift+D", "tier, then on the floor")]),
     ("Speech tab", &[("W / S", "pick a line"), ("F", "microphone on / off"), ("R", "hear it")]),
+    ("Team guide tab", &[("W / S", "previous / next page"), ("A / D", "how many players")]),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -144,6 +146,28 @@ struct Snapshot {
 }
 
 /// Short name and colour of an evidence, for the list.
+/// The parts of a ghost's page.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Block {
+    Evidence(usize),
+    Few,
+    Spot,
+    More,
+    Careful,
+    Prints,
+    Myths,
+    Hunt,
+    Zero,
+    Others,
+    Numbers,
+}
+
+impl Block {
+    const PAGE: [Self; 9] = [Self::Evidence(0), Self::Evidence(1), Self::Evidence(2), Self::Few, Self::Spot, Self::More, Self::Careful, Self::Prints, Self::Myths];
+    /// Goes under the table when there is room.
+    const UNDER: [Self; 4] = [Self::Hunt, Self::Zero, Self::Numbers, Self::Others];
+}
+
 fn chip(e: Evidence) -> (&'static str, Color32) {
     match e {
         Evidence::Emf => ("EMF", Color32::from_rgb(235, 110, 100)),
@@ -525,6 +549,7 @@ impl App {
             self.tab = TABS[(at + by).rem_euclid(TABS.len() as isize) as usize].0;
         }
         let on_map = self.tab == Tab::Map && !self.compact;
+        let on_guide = self.tab == Tab::Guide && !self.compact;
         let events = ctx.input(|i| i.events.clone());
         for e in events {
             let egui::Event::Key { key, physical_key, pressed: true, modifiers, repeat, .. } = e else { continue };
@@ -563,6 +588,9 @@ impl App {
                     let by = if key == Key::D { 1 } else { -1 };
                     if modifiers.shift { self.map_tab.tier(by) } else { self.map_tab.spot(by) }
                 }
+                Key::W | Key::ArrowUp if on_guide => self.guide.go(-1),
+                Key::S | Key::ArrowDown if on_guide => self.guide.go(1),
+                Key::A | Key::D if on_guide => self.guide.size(if key == Key::D { 1 } else { -1 }),
                 // That tab reads these itself.
                 Key::W | Key::S if self.tab == Tab::Speech && !self.compact => {}
                 Key::W | Key::ArrowUp => self.pick(g, -1),
@@ -950,26 +978,35 @@ impl App {
         let shown = list.iter().find(|x| Some(x.id) == self.selected).unwrap_or(&list[0]);
         self.selected = Some(shown.id);
         ui.add_space(4.0);
-        let wide = ui.available_width() > 620.0;
+        let wide = ui.available_width() > 760.0;
         let height = ui.available_height();
         if wide {
             // Wide enough for the whole last column, once there is room for it next to the page.
+            // Never narrower than the first three columns.
             let all = ui.available_width();
-            let half = (all * 0.57).max(if all > 1250.0 { 850.0 } else { 0.0 }).min(960.0);
+            let half = (all * 0.54).max(if all > 1250.0 { 850.0 } else { 432.0 }).min(960.0);
+            // What is left under the table shows more about the picked ghost.
+            let table = 20.0 * 2.0 + 21.0 * list.len() as f32 + 16.0;
+            let rest = height - table;
+            let under = half > 700.0 && rest > 190.0;
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(half, height), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width(half);
-                    self.rows(ui, g, &list, height);
+                    self.rows(ui, g, &list, if under { table } else { height });
+                    if under {
+                        ui.separator();
+                        egui::ScrollArea::vertical().id_salt("under").auto_shrink(false).show(ui, |ui| self.blocks(ui, g, shown, &Block::UNDER, 3));
+                    }
                 });
                 ui.separator();
                 ui.vertical(|ui| {
-                    egui::ScrollArea::vertical().id_salt("page").auto_shrink(false).show(ui, |ui| self.page(ui, g, shown));
+                    egui::ScrollArea::vertical().id_salt("page").auto_shrink(false).show(ui, |ui| self.page(ui, g, shown, !under));
                 });
             });
         } else {
             self.rows(ui, g, &list, height * 0.5);
             ui.separator();
-            egui::ScrollArea::vertical().id_salt("page").auto_shrink(false).show(ui, |ui| self.page(ui, g, shown));
+            egui::ScrollArea::vertical().id_salt("page").auto_shrink(false).show(ui, |ui| self.page(ui, g, shown, true));
         }
     }
 
@@ -1065,156 +1102,182 @@ impl App {
 
     /// Everything about one ghost.
     // a dating profile, but for ghosts
-    fn page(&mut self, ui: &mut Ui, g: &Game, x: &game::Ghost) {
-        let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
-        let (s, h) = (rules::speed(x.id), rules::hunt(x.id));
+    fn page(&mut self, ui: &mut Ui, g: &Game, x: &game::Ghost, all: bool) {
         ui.horizontal(|ui| {
             ui.label(RichText::new(&x.name).strong().size(24.0));
             if ui.button("Rule out (D)").clicked() {
                 self.rule_out(g, x.id);
             }
+            // These open on top, so the page stays where it is.
+            ui.menu_button("All numbers", |ui| {
+                ui.set_max_width(440.0);
+                self.numbers(ui, g, x);
+            });
+            if !x.text.is_empty() {
+                ui.menu_button("Story", |ui| {
+                    ui.set_max_width(440.0);
+                    ui.label(RichText::new(x.text.trim()).italics());
+                });
+            }
         });
-        let head = |ui: &mut Ui, text: &str| {
-            ui.add_space(10.0);
-            ui.label(RichText::new(text).strong().size(15.5));
-        };
+        ui.add_space(4.0);
+        let mut list = Block::PAGE.to_vec();
+        if all {
+            list.extend(Block::UNDER);
+        }
+        self.blocks(ui, g, x, &list, 2);
+    }
+
+    /// The blocks that have something to say about this ghost, in columns.
+    fn blocks(&mut self, ui: &mut Ui, g: &Game, x: &game::Ghost, list: &[Block], most: usize) {
         let shown = g.difficulties[self.difficulty].evidence;
-        let test = |ui: &mut Ui| {
-            for line in plain::zero(x.id) {
-                ui.label(format!("\u{2022} {line}"));
-            }
+        let others = self.remaining(g).len();
+        let list: Vec<Block> = list.iter().copied().filter(|b| match b {
+            Block::Evidence(_) => shown > 0,
+            Block::Few => (1..3).contains(&shown) || x.id == rules::id::MIMIC && shown > 0,
+            Block::More => x.id == rules::id::DEOGEN,
+            Block::Careful => plain::careful(x.id).is_some(),
+            Block::Prints => !photo::of(x.id).is_empty(),
+            Block::Myths => crate::myth::about(x.id),
+            Block::Others => (2..=9).contains(&others),
+            _ => true,
+        }).collect();
+        // The first thing to know without evidence is how to do without.
+        let mut list = list;
+        if shown == 0 {
+            list.sort_by_key(|b| *b != Block::Zero);
+        }
+        let cols = flow::columns(ui, 275.0, most);
+        flow::flow(ui, ("ghost", x.id, shown, others), cols, list.len(), &mut |ui, i| flow::card(ui, |ui| self.block(ui, g, x, list[i])));
+    }
+
+    fn block(&mut self, ui: &mut Ui, g: &Game, x: &game::Ghost, b: Block) {
+        let shown = g.difficulties[self.difficulty].evidence;
+        let head = |ui: &mut Ui, text: &str| {
+            ui.label(RichText::new(text).strong().size(15.0));
         };
-        if shown > 0 {
-            head(ui, "Find these");
+        let dots = |ui: &mut Ui, lines: &[&str]| lines.iter().for_each(|l| crate::tabs::bullet(ui, l));
+        match b {
+            Block::Evidence(n) => {
+                let e = x.evidence[n];
+                let mark = self.marks[e as usize - 1];
+                ui.horizontal(|ui| {
+                    let (at, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), egui::Sense::hover());
+                    match mark {
+                        Mark::Unknown => { ui.painter().circle_stroke(at.center(), 4.0, egui::Stroke::new(1.5, chip(e).1)); }
+                        m => sign(ui.painter(), at.center(), m == Mark::Found, if m == Mark::Found { GREEN } else { RED }),
+                    }
+                    ui.label(RichText::new(e.name()).strong().size(15.0).color(chip(e).1));
+                });
+                // Once found there is nothing left to explain.
+                if mark == Mark::Unknown {
+                    ui.label(plain::how(e));
+                    crate::clue::show(ui, g, &mut self.album, &mut self.voices, e);
+                }
+            }
+            Block::Few => {
+                if x.id == rules::id::MIMIC {
+                    ui.label("Ghost Orb always shows too.");
+                }
+                if shown < 3 {
+                    ui.label(match rules::guaranteed(x.id) {
+                        Some(e) => format!("This difficulty shows only {shown} of the 3, but {} always shows.", e.name()),
+                        _ => format!("This difficulty shows only {shown} of the 3."),
+                    });
+                }
+            }
+            Block::Spot => {
+                head(ui, "How to spot it");
+                let wide = ui.available_width().min(620.0);
+                let says = crate::haunt::show(ui, x.id, Vec2::new(wide, (wide * 0.42).clamp(150.0, 200.0)));
+                // Always the same height, so that the page does not jump when the text changes.
+                let room = if wide < 420.0 { 50.0 } else { 34.0 };
+                ui.allocate_ui(Vec2::new(wide, room), |ui| {
+                    ui.set_min_height(room);
+                    ui.label(RichText::new(says).strong());
+                });
+                dots(ui, plain::spot(x.id));
+                self.voices.buttons(ui, crate::voice::of(x.id), &g.data, &g.scripts);
+            }
+            Block::More => {
+                let wide = ui.available_width().min(620.0);
+                if let Some(says) = crate::haunt::more(ui, x.id, Vec2::new(wide, (wide * 0.42).clamp(150.0, 200.0))) {
+                    ui.label(RichText::new(says).strong());
+                }
+            }
+            Block::Careful => {
+                ui.colored_label(AMBER, RichText::new("Careful").strong().size(15.0));
+                ui.label(plain::careful(x.id).unwrap_or_default());
+            }
+            Block::Prints => {
+                let prints: Vec<_> = photo::of(x.id).iter().map(|(name, about)| (Shot::Print(name), *about)).collect();
+                // Normal and special stay next to each other.
+                for pair in prints.chunks(2) {
+                    self.album.rows(ui, &g.data, pair, 66.0);
+                }
+            }
+            Block::Myths => {
+                head(ui, "True or false?");
+                crate::myth::show(ui, x.id);
+            }
+            Block::Hunt => {
+                head(ui, "When it hunts");
+                ui.label(plain::danger(x.id));
+                ui.label(plain::speed(x.id));
+                ui.add_space(4.0);
+                head(ui, "Stay safe");
+                ui.label(plain::safe(x.id));
+            }
+            Block::Zero => {
+                head(ui, "With 0 evidence");
+                dots(ui, plain::zero(x.id));
+            }
+            Block::Others => {
+                head(ui, "It could also be");
+                for o in self.remaining(g).into_iter().filter(|o| o.id != x.id) {
+                    let differ: Vec<_> = o.evidence.iter().filter(|e| !x.evidence.contains(e)).map(|e| e.name()).collect();
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.link(&o.name).clicked() {
+                            self.selected = Some(o.id);
+                        }
+                        ui.label(if differ.is_empty() && shown > 0 { "has the same evidence".to_owned() } else if shown > 0 { format!("if you find {}", differ.join(" or ")) } else { String::new() });
+                    });
+                }
+            }
+            Block::Numbers => {
+                let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
+                egui::Grid::new("facts").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
+                    for (name, v) in [("speed, m/s", speed_text(x.id, factor)), ("hunts at", hunt_text(x.id)), ("after incense", format!("{:.0} s", rules::smudge(x.id))), ("between hunts", format!("{:.0} s", rules::cooldown(x.id)))] {
+                        ui.weak(name);
+                        ui.label(RichText::new(v).strong().size(16.0));
+                        ui.end_row();
+                    }
+                });
+            }
+        }
+    }
+
+    fn numbers(&self, ui: &mut Ui, g: &Game, x: &game::Ghost) {
+        let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
+        let (s, h) = (rules::speed(x.id), rules::hunt(x.id));
+        ui.strong("What gives it away");
+        for a in rules::abilities(x.id) {
+            crate::tabs::bullet(ui, a);
+        }
+        ui.add_space(8.0);
+        ui.strong("Speed");
+        if !s.note.is_empty() {
+            ui.label(format!("{}{}.", capital(s.note), if factor == 1.0 { "" } else { " (before the difficulty)" }));
+        }
+        ui.label(if s.sight {
+            format!("Speeds up while it sees a player, up to x{}.", rules::SIGHT_MAX)
         } else {
-            head(ui, "No evidence on this difficulty");
-            test(ui);
-        }
-        for e in x.evidence.into_iter().filter(|_| shown > 0) {
-            let mark = self.marks[e as usize - 1];
-            ui.horizontal_top(|ui| {
-                let (at, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), egui::Sense::hover());
-                match mark {
-                    Mark::Unknown => { ui.painter().circle_stroke(at.center(), 4.0, egui::Stroke::new(1.5, chip(e).1)); }
-                    m => sign(ui.painter(), at.center(), m == Mark::Found, if m == Mark::Found { GREEN } else { RED }),
-                }
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(e.name()).strong().color(chip(e).1));
-                    // Once found there is nothing left to explain.
-                    if mark == Mark::Unknown {
-                        ui.label(plain::how(e));
-                    }
-                });
-            });
-            if mark == Mark::Unknown {
-                crate::clue::show(ui, g, &mut self.album, &mut self.voices, e);
-            }
-        }
-        if x.id == rules::id::MIMIC {
-            ui.label("Ghost Orb always shows too.");
-        }
-        if (1..3).contains(&shown) {
-            ui.weak(match (shown, rules::guaranteed(x.id)) {
-                (_, Some(e)) => format!("This difficulty shows only {shown} of the 3, but {} always shows.", e.name()),
-                _ => format!("This difficulty shows only {shown} of the 3."),
-            });
-        }
-        head(ui, "How to spot it");
-        let wide = ui.available_width().min(620.0);
-        let says = crate::haunt::show(ui, x.id, Vec2::new(wide, 200.0));
-        // Always two lines high, so that the page does not jump when the text changes.
-        ui.allocate_ui(Vec2::new(wide, 38.0), |ui| {
-            ui.set_min_height(38.0);
-            ui.label(RichText::new(says).strong());
+            "Does not speed up from seeing a player.".into()
         });
-        if let Some(says) = crate::haunt::more(ui, x.id, Vec2::new(wide, 200.0)) {
-            ui.label(RichText::new(says).strong());
-            ui.add_space(6.0);
-        }
-        for line in plain::spot(x.id) {
-            ui.label(format!("\u{2022} {line}"));
-        }
-        self.voices.buttons(ui, crate::voice::of(x.id), &g.data, &g.scripts);
-        if let Some(text) = plain::careful(x.id) {
-            ui.add_space(4.0);
-            egui::Frame::new().fill(AMBER.gamma_multiply(0.14)).corner_radius(5.0).inner_margin(8.0).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(AMBER, RichText::new("Careful:").strong());
-                    ui.label(text);
-                });
-            });
-        }
-        let prints = photo::of(x.id);
-        if !prints.is_empty() {
-            ui.add_space(4.0);
-            let prints: Vec<_> = prints.iter().map(|(name, about)| (Shot::Print(name), *about)).collect();
-            // Normal and special stay next to each other.
-            let each = if ui.available_width() > 430.0 { 4 } else { 2 };
-            for pair in prints.chunks(each) {
-                self.album.rows(ui, &g.data, pair, 84.0);
-            }
-        }
-        if crate::myth::about(x.id) {
-            head(ui, "True or false?");
-            crate::myth::show(ui, Some(x.id));
-        }
-        head(ui, "When it hunts");
-        ui.label(format!("\u{2022} {}", plain::danger(x.id)));
-        ui.label(format!("\u{2022} {}", plain::speed(x.id)));
-        head(ui, "Stay safe");
-        ui.label(plain::safe(x.id));
-        if shown > 0 {
-            head(ui, "Playing with 0 evidence?");
-            test(ui);
-        }
-        let others: Vec<_> = self.remaining(g).into_iter().filter(|o| o.id != x.id).collect();
-        if !others.is_empty() && others.len() <= 12 {
-            head(ui, "It could also be");
-            for o in others {
-                let differ: Vec<_> = o.evidence.iter().filter(|e| !x.evidence.contains(e)).map(|e| e.name()).collect();
-                ui.horizontal_wrapped(|ui| {
-                    if ui.link(&o.name).clicked() {
-                        self.selected = Some(o.id);
-                    }
-                    ui.label(if differ.is_empty() && shown > 0 { "has the same evidence".to_owned() } else if shown > 0 { format!("if you find {}", differ.join(" or ")) } else { String::new() });
-                });
-            }
-        }
-        ui.add_space(10.0);
-        egui::CollapsingHeader::new("Exact numbers").id_salt("numbers").show(ui, |ui| {
-            egui::Grid::new("facts").num_columns(4).spacing([22.0, 2.0]).show(ui, |ui| {
-                for name in ["m/s", "hunts at", "smudge", "between hunts"] {
-                    ui.weak(name);
-                }
-                ui.end_row();
-                for v in [speed_text(x.id, factor), hunt_text(x.id), format!("{:.0} s", rules::smudge(x.id)), format!("{:.0} s", rules::cooldown(x.id))] {
-                    ui.label(RichText::new(v).strong().size(17.0));
-                }
-                ui.end_row();
-            });
+        if !h.note.is_empty() {
             ui.add_space(8.0);
-            ui.strong("What gives it away");
-            for a in rules::abilities(x.id) {
-                ui.label(format!("\u{2022} {a}"));
-            }
-            ui.add_space(8.0);
-            ui.strong("Speed");
-            if !s.note.is_empty() {
-                ui.label(format!("{}{}.", capital(s.note), if factor == 1.0 { "" } else { " (before the difficulty)" }));
-            }
-            ui.label(if s.sight {
-                format!("Speeds up while it sees a player, up to x{}.", rules::SIGHT_MAX)
-            } else {
-                "Does not speed up from seeing a player.".into()
-            });
-            if !h.note.is_empty() {
-                ui.add_space(8.0);
-                ui.strong("Hunt sanity");
-                ui.label(format!("{}.", capital(h.note)));
-            }
-        });
-        if !x.text.is_empty() {
-            egui::CollapsingHeader::new("Story from the journal").id_salt("journal").show(ui, |ui| ui.label(RichText::new(x.text.trim()).italics()));
+            ui.strong("Hunt sanity");
+            ui.label(format!("{}.", capital(h.note)));
         }
     }
 
@@ -1372,7 +1435,7 @@ impl eframe::App for App {
                     Tab::Collect => self.collect.show(ui, &g.items, &g.data),
                     Tab::Speech => self.speech.show(ui, &g.phrases, &g.data),
                     Tab::Roll => {
-                        if let Some(m) = self.roll.show(ui, &g) {
+                        if let Some(m) = self.roll.show(ui, &g, &mut self.album) {
                             self.map = m;
                             self.tab = Tab::Map;
                         }

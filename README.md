@@ -43,7 +43,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **voice practice:** turn on the mic and just talk. it runs the game's own voice recogniser (vosk) + english model from ur game folder, offline, and shows what the game would hear, which words didnt come across, and if its accepted. accepted lines get a tick and it moves to the next one. also how to say each word, w/ indonesian spelling + the usual accent mistakes. or switch to windows speech if thats what u use in game
 - **collection:** every id card, badge, achievement, charm, event trophy + lobby piece in ur game version as a picture gallery, w/ how to get it (where the game says so) and whether its tied to an event. tick what u have, the app can't see ur account. filter to only what u miss, or hide events, streams + staff stuff
 - **collection pictures:** loaded from ur own game files, none are in this repo. click one to see it large. trophies + lobby pieces are drawn from the game's 3d models, drag to turn them. foil cards also show their shiny layer
-- **team guide:** what to grab each trip w/ 3 slots, solo to squad, so u walk less. also how the ghost decides things, evidence chances and a zero evidence list. plus how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
+- **team guide:** a page for each topic (W / S), search in it, and a plan for solo to squad (A / D). what to grab each trip w/ 3 slots, solo to squad, so u walk less. also how the ghost decides things, evidence chances and a zero evidence list. plus how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
 
 ![narrowed down to a few ghosts w/ the timers running](docs/narrow.png)
 

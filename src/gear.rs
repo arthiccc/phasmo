@@ -8,6 +8,7 @@ use crate::game::{fields, objects, Game, Map, Res};
 use crate::level::{ptrs, Sprite};
 use crate::demo::{self, Look};
 use crate::items;
+use crate::flow;
 use crate::photo::{Album, Key};
 use crate::voice::Voices;
 use crate::unity::SerializedFile;
@@ -579,6 +580,18 @@ pub fn tier_pictures(ui: &mut Ui, g: &Game, album: &mut Album, item: &str, picke
     }
 }
 
+/// The parts of an item's page.
+#[derive(Clone, Copy)]
+enum Part {
+    See,
+    How,
+    Hear,
+    Look,
+    Finds,
+    Special,
+    Text,
+}
+
 pub struct StoreTab {
     picked: usize,
     tier: usize,
@@ -619,7 +632,9 @@ impl StoreTab {
         let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
         let find = plain(&self.find);
         let height = ui.available_height();
-        let side = (ui.available_width() * 0.34).clamp(230.0, 400.0);
+        // All items at once: two columns when the window is wide.
+        let two = ui.available_width() > 1200.0;
+        let side = if two { 470.0 } else { (ui.available_width() * 0.34).clamp(230.0, 400.0) };
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(Vec2::new(side, height), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(side);
@@ -630,15 +645,29 @@ impl StoreTab {
                     if !hits.is_empty() && !hits.contains(&self.picked) {
                         self.picked = hits[0];
                     }
-                    for n in hits {
-                        self.row(ui, n, &list[n], *level, &g.data, album);
+                    if two {
+                        let rows = list.len().div_ceil(2) as f32;
+                        let tall = ((height - 6.0) / rows - 4.0).clamp(46.0, 80.0);
+                        for pair in hits.chunks(2) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for n in pair {
+                                    self.row(ui, *n, &list[*n], *level, &g.data, album, Vec2::new((side - 16.0) / 2.0, tall));
+                                }
+                            });
+                        }
+                    } else {
+                        for n in hits {
+                            let size = Vec2::new(ui.available_width() - 10.0, 64.0);
+                            self.row(ui, n, &list[n], *level, &g.data, album, size);
+                        }
                     }
                 });
             });
             ui.separator();
             ui.vertical(|ui| {
                 egui::ScrollArea::vertical().id_salt(("item", self.picked)).auto_shrink(false).show(ui, |ui| {
-                    ui.set_max_width((ui.available_width() - 6.0).min(1000.0));
+                    ui.set_max_width(ui.available_width() - 6.0);
                     if let Some(i) = list.get(self.picked) {
                         self.page(ui, g, i, *level, album, voices, pill);
                     }
@@ -647,12 +676,14 @@ impl StoreTab {
         });
     }
 
-    fn row(&mut self, ui: &mut Ui, n: usize, item: &Item, level: i32, data: &Path, album: &mut Album) {
-        let (area, touch) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 10.0, 64.0), Sense::click());
+    #[allow(clippy::too_many_arguments)]
+    fn row(&mut self, ui: &mut Ui, n: usize, item: &Item, level: i32, data: &Path, album: &mut Album, size: Vec2) {
+        let (area, touch) = ui.allocate_exact_size(size, Sense::click());
+        let small = size.x < 260.0;
         let v = ui.visuals().clone();
         let on = self.picked == n;
         ui.painter().rect_filled(area, 5.0, if on { v.selection.bg_fill.gamma_multiply(0.7) } else if touch.hovered() { v.widgets.hovered.weak_bg_fill } else { v.faint_bg_color });
-        let picture = Rect::from_min_size(area.min + Vec2::splat(4.0), Vec2::new(100.0, 56.0));
+        let picture = Rect::from_min_size(area.min + Vec2::splat(4.0), Vec2::new(if small { 70.0 } else { 100.0 }, size.y - 8.0));
         ui.painter().rect_filled(picture, 4.0, Color32::BLACK);
         // The best one you can have, once your level is known.
         let best = item.tiers.iter().rposition(|t| level > 0 && t.level <= level).unwrap_or(0);
@@ -660,13 +691,18 @@ impl StoreTab {
             album.icon(ui, data, &Key::Icon(icon), picture.shrink(2.0));
         }
         let paint = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-        let x = picture.max.x + 10.0;
-        paint.text(egui::pos2(x, area.min.y + 21.0), Align2::LEFT_CENTER, &item.name, FontId::proportional(15.5), v.strong_text_color());
+        let x = picture.max.x + if small { 7.0 } else { 10.0 };
+        paint.text(egui::pos2(x, area.min.y + size.y * 0.33), Align2::LEFT_CENTER, &item.name, FontId::proportional(if small { 13.5 } else { 15.5 }), v.strong_text_color());
         let mut at = x;
         for t in item.tiers.iter().take(3) {
             let have = level > 0 && t.level <= level;
-            let text = if t.level > 0 { format!("{} lvl {}", roman(t.tier), t.level) } else { format!("{} start", roman(t.tier)) };
-            let drawn = paint.text(egui::pos2(at, area.max.y - 18.0), Align2::LEFT_CENTER, text, FontId::proportional(12.0), if have { GREEN } else { v.weak_text_color() });
+            let text = match (small, t.level) {
+                (true, 0) => roman(t.tier).to_string(),
+                (true, l) => format!("{} {l}", roman(t.tier)),
+                (_, 0) => format!("{} start", roman(t.tier)),
+                (_, l) => format!("{} lvl {l}", roman(t.tier)),
+            };
+            let drawn = paint.text(egui::pos2(at, area.max.y - size.y * 0.28), Align2::LEFT_CENTER, text, FontId::proportional(12.0), if have { GREEN } else { v.weak_text_color() });
             at = drawn.max.x + 10.0;
         }
         if touch.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -702,91 +738,88 @@ impl StoreTab {
                 }
             }
         });
-        ui.add_space(10.0);
-        let wide = ui.available_width();
-        let two = wide > 640.0 && demo::has(&item.name);
-        let half = if two { (wide - 20.0) / 2.0 } else { wide };
-        let steps = |ui: &mut Ui| {
-            if let Some(i) = &info {
-                ui.label(RichText::new("How to use it").strong().size(17.0));
-                ui.add_space(2.0);
-                for (n, line) in i.how.iter().enumerate() {
+        ui.add_space(8.0);
+        let (sounds, shots, special, finds) = (items::sounds(&item.name, self.tier), items::pictures(&item.name, self.tier), items::special(&item.name), items::finds(&item.name));
+        let mut list = Vec::new();
+        for (part, on) in [(Part::See, demo::has(&item.name)), (Part::How, info.is_some()), (Part::Hear, !sounds.is_empty()), (Part::Look, !shots.is_empty()),
+            (Part::Finds, finds.is_some()), (Part::Special, !special.is_empty()), (Part::Text, !t.about.trim().is_empty())] {
+            if on {
+                list.push(part);
+            }
+        }
+        let head = |ui: &mut Ui, text: &str| {
+            ui.label(RichText::new(text).strong().size(16.0));
+        };
+        let (tier, emf) = (self.tier, &mut self.emf);
+        let cols = flow::columns(ui, 330.0, 3).min(list.len().max(1));
+        flow::flow(ui, ("item", &item.name, tier), cols, list.len(), &mut |ui, n| flow::card(ui, |ui| match list[n] {
+            Part::See => {
+                head(ui, "See it work");
+                let wide = ui.available_width();
+                let says = demo::show(ui, &item.name, tier, &Look { emf: *emf, pill }, Vec2::new(wide, (wide * 0.5).clamp(170.0, 230.0)));
+                if item.name == "EMF Reader" {
+                    ui.horizontal(|ui| {
+                        ui.label("Level");
+                        for n in 1..=5 {
+                            ui.selectable_value(emf, n, RichText::new(format!(" {n} ")).size(15.0));
+                        }
+                    });
+                }
+                // Always the same height, so the page does not jump.
+                ui.allocate_ui(Vec2::new(wide, 38.0), |ui| {
+                    ui.set_min_height(38.0);
+                    ui.label(RichText::new(says).size(14.0));
+                });
+                ui.label(RichText::new("a drawing, not a game picture").size(11.5).weak());
+            }
+            Part::How => {
+                head(ui, "How to use it");
+                for (n, line) in info.iter().flat_map(|i| i.how).enumerate() {
                     ui.horizontal_top(|ui| {
                         ui.label(RichText::new(format!("{}.", n + 1)).size(15.0).color(AMBER));
                         ui.add(egui::Label::new(RichText::new(*line).size(15.0)).wrap());
                     });
                 }
             }
-        };
-        let emf = &mut self.emf;
-        let tier = self.tier;
-        let mut see = |ui: &mut Ui| {
-            if !demo::has(&item.name) {
-                return;
-            }
-            ui.label(RichText::new("See it work").strong().size(17.0));
-            let says = demo::show(ui, &item.name, tier, &Look { emf: *emf, pill }, Vec2::new(ui.available_width(), 210.0));
-            if item.name == "EMF Reader" {
-                ui.horizontal(|ui| {
-                    ui.label("Level");
-                    for n in 1..=5 {
-                        ui.selectable_value(emf, n, RichText::new(format!(" {n} ")).size(15.0));
-                    }
-                });
-            }
-            // Always two lines, so the page does not jump.
-            ui.allocate_ui(Vec2::new(ui.available_width(), 38.0), |ui| {
-                ui.set_min_height(38.0);
-                ui.label(RichText::new(says).size(14.0));
-            });
-            ui.label(RichText::new("a drawing, not a game picture").size(11.5).weak());
-        };
-        if two {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 20.0;
-                for left in [true, false] {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.set_width(half);
-                        if left { see(ui) } else { steps(ui) }
-                    });
+            Part::Hear => {
+                head(ui, "Hear it");
+                if item.name == "Spirit Box" {
+                    ui.label("What the ghost says back. The words are the same for every ghost, only the Deogen has its own.");
                 }
-            });
-        } else {
-            steps(ui);
-            ui.add_space(8.0);
-            see(ui);
-        }
-        let sounds = items::sounds(&item.name, self.tier);
-        if !sounds.is_empty() {
-            ui.add_space(10.0);
-            ui.label(RichText::new("Hear it").strong().size(17.0));
-            if item.name == "Spirit Box" {
-                ui.label("What the ghost says back. The words are the same for every ghost, only the Deogen has its own.");
+                voices.buttons(ui, sounds, &g.data, &g.scripts);
             }
-            voices.buttons(ui, sounds, &g.data, &g.scripts);
-        }
-        let shots = items::pictures(&item.name, self.tier);
-        if !shots.is_empty() {
-            ui.add_space(10.0);
-            ui.label(RichText::new("What to look for").strong().size(17.0));
-            album.rows(ui, &g.data, &shots, 150.0);
-        }
-        if !t.about.is_empty() {
-            ui.add_space(8.0);
-            egui::CollapsingHeader::new("The game's own text").id_salt((&item.name, t.tier)).show(ui, |ui| ui.label(t.about.trim()));
-        }
+            Part::Look => {
+                head(ui, "What to look for");
+                album.rows(ui, &g.data, &shots, if shots.len() > 4 { 74.0 } else { 120.0 });
+            }
+            Part::Finds => {
+                let Some(e) = finds else { return };
+                let who: Vec<&str> = g.ghosts.iter().filter(|x| x.evidence.contains(&e)).map(|x| x.name.as_str()).collect();
+                head(ui, &format!("Finds {}", e.name()));
+                ui.label(format!("{} ghosts have it: {}.", who.len(), who.join(", ")));
+            }
+            Part::Special => {
+                head(ui, "Ghosts to know");
+                for (who, does) in special {
+                    crate::tabs::bullet(ui, &format!("**{who}**: {does}"));
+                }
+            }
+            Part::Text => {
+                head(ui, "The game's own text");
+                ui.label(t.about.trim());
+            }
+        }));
     }
 
     /// The tiers next to each other, large enough to recognise them.
     fn cards(&mut self, ui: &mut Ui, item: &Item, level: i32, data: &Path, album: &mut Album) {
         let gap = 10.0;
         let n = item.tiers.len().max(1) as f32;
-        let each = ((ui.available_width() - gap * (n - 1.0)) / n).min(330.0);
+        let each = ((ui.available_width() - gap * (n - 1.0)) / n).min(400.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for (k, t) in item.tiers.iter().enumerate() {
-                let tall = each * 0.56;
+                let tall = (each * 0.56).min(180.0);
                 let (area, touch) = ui.allocate_exact_size(Vec2::new(each, tall + 66.0), Sense::click());
                 let v = ui.visuals().clone();
                 let on = self.tier == k;

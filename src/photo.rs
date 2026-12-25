@@ -87,6 +87,11 @@ impl Files {
     }
 }
 
+/// Room for the line under a picture.
+fn least(height: f32) -> f32 {
+    if height < 80.0 { 78.0 } else { 96.0 }
+}
+
 type Answer = (Key, Result<Picture, String>);
 
 /// Every picture asked for so far.
@@ -135,7 +140,7 @@ impl Album {
         };
         let size = Vec2::new((height * shape.x / shape.y).clamp(height * 0.6, height * 2.2), height);
         ui.vertical(|ui| {
-            ui.set_width(size.x.max(96.0));
+            ui.set_width(size.x.max(least(height)));
             let (area, touch) = ui.allocate_exact_size(size, Sense::hover());
             ui.painter().rect_filled(area, 5.0, Color32::from_gray(12));
             match picture {
@@ -174,7 +179,7 @@ impl Album {
                 Some(Ok(t)) => t.resolution_vec2(),
                 _ => Vec2::splat(1.0),
             };
-            let width = (height * shape.x / shape.y).clamp(height * 0.6, height * 2.2).max(96.0) + gap;
+            let width = (height * shape.x / shape.y).clamp(height * 0.6, height * 2.2).max(least(height)) + gap;
             if used + width > room && used > 0.0 {
                 lines.push(Vec::new());
                 used = 0.0;
