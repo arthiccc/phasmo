@@ -36,15 +36,22 @@ pub enum Kind {
     Event,
     StepWood,
     StepCarpet,
+    /// A door falling shut, whoever moved it.
+    DoorShut,
+    DoorRattle,
+    DoorCreak,
+    DoorSlam,
     /// Tier from 0, and whether it is the level 5 sound.
     Emf(usize, bool),
 }
 
-/// Which ghost has a sound no other ghost makes, with an ordinary one to compare it to.
+/// Sounds that help to tell a ghost, with ordinary ones to compare them to.
 pub fn of(ghost: i32) -> &'static [(Kind, &'static str)] {
     match ghost {
         id::BANSHEE => &[(Kind::BansheeScream, "Banshee scream"), (Kind::Whisper, "Normal ghost")],
         id::DEOGEN => &[(Kind::DeogenBreath, "Deogen on the Spirit Box"), (Kind::Answer, "Normal ghost")],
+        id::YUREI => &[(Kind::DoorShut, "Click: door is fully shut"), (Kind::DoorRattle, "Rattle before a ghost moves it"), (Kind::DoorCreak, "Other ghost: slow creak"), (Kind::DoorSlam, "Other ghost: slam")],
+        id::MYLING => &[(Kind::StepWood, "Ghost steps on wood"), (Kind::StepCarpet, "Ghost steps on carpet")],
         _ => &[],
     }
 }
@@ -186,6 +193,8 @@ fn clips(data: &Path, scripts: &HashMap<i64, String>, kind: Kind) -> Res<Vec<Cli
         Kind::Emf(..) => "EMFReader",
         Kind::Event => "GhostAudio",
         Kind::StepWood | Kind::StepCarpet => "Footstep",
+        Kind::DoorShut => "HingeDoor",
+        Kind::DoorRattle | Kind::DoorCreak | Kind::DoorSlam => "SoundController",
         _ => "EVPRecorder",
     };
     for level in 0..200 {
@@ -225,6 +234,15 @@ fn clips(data: &Path, scripts: &HashMap<i64, String>, kind: Kind) -> Res<Vec<Cli
                 // Print pictures come first, then the floors in the game's order: carpet, concrete, wood, each walking and running.
                 Kind::StepCarpet => lists(&raw, &valid).into_iter().nth(1).ok_or("no steps")?,
                 Kind::StepWood => lists(&raw, &valid).into_iter().nth(5).ok_or("no steps")?,
+                // Found by the name of their first sound: not every door or map has all of them.
+                Kind::DoorShut | Kind::DoorRattle | Kind::DoorCreak | Kind::DoorSlam => {
+                    let word = match kind { Kind::DoorShut => "door close", Kind::DoorRattle => "door_rattle", Kind::DoorCreak => "door_squeak", _ => "door_slam" };
+                    let found = lists(&raw, &valid).into_iter().find(|l| follow(data, &mut f, &l[..1], false).is_ok_and(|c| c[0].name.to_lowercase().contains(word)));
+                    match found {
+                        Some(l) => l,
+                        None => continue,
+                    }
+                }
                 _ => {
                     let [mood, place, about, deogen] = box_lists(&raw, &valid).ok_or("cannot read the Spirit Box")?;
                     match kind {
@@ -388,6 +406,21 @@ fn play(wave: Vec<u8>) {
 
 type Played = Result<(Vec<Clip>, usize), String>;
 
+/// The triangle is drawn, because the font on some computers has none and shows a square.
+struct PlayButton<'a>(&'a str);
+
+impl eframe::egui::Widget for PlayButton<'_> {
+    fn ui(self, ui: &mut Ui) -> eframe::egui::Response {
+        use eframe::egui::{vec2, Button, Shape, Stroke};
+        // Blanks keep room for the triangle.
+        let r = ui.add(Button::new(format!("      {}", self.0)));
+        let c = ui.style().interact(&r).text_color();
+        let at = r.rect.left_center() + vec2(ui.spacing().button_padding.x + 1.0, 0.0);
+        ui.painter().add(Shape::convex_polygon(vec![at + vec2(0.0, -5.5), at + vec2(10.0, 0.0), at + vec2(0.0, 5.5)], c, Stroke::NONE));
+        r
+    }
+}
+
 /// The play buttons on a ghost's page.
 #[derive(Default)]
 pub struct Voices {
@@ -420,7 +453,7 @@ impl Voices {
         }
         ui.horizontal_wrapped(|ui| {
             for (kind, name) in sounds {
-                if ui.add_enabled(self.busy.is_none(), eframe::egui::Button::new(format!("\u{25b6} {name}"))).clicked() {
+                if ui.add_enabled(self.busy.is_none(), PlayButton(name)).clicked() {
                     self.start(ui.ctx(), *kind, data.to_owned(), scripts);
                 }
             }
@@ -454,7 +487,7 @@ impl Voices {
 /// Tries every ghost sound, for the `check` command.
 pub fn check(data: &Path, scripts: &HashMap<i64, String>) {
     for kind in [Kind::BansheeScream, Kind::Whisper, Kind::DeogenBreath, Kind::Answer, Kind::Where, Kind::Age, Kind::Mood, Kind::Man, Kind::Woman, Kind::Event, Kind::StepWood, Kind::StepCarpet,
-        Kind::Emf(0, false), Kind::Emf(0, true), Kind::Emf(1, true), Kind::Emf(2, false), Kind::Emf(2, true)] {
+        Kind::DoorShut, Kind::DoorRattle, Kind::DoorCreak, Kind::DoorSlam, Kind::Emf(0, false), Kind::Emf(0, true), Kind::Emf(1, true), Kind::Emf(2, false), Kind::Emf(2, true)] {
         match clips(data, scripts, kind) {
             Err(e) => println!("{kind:?}: failed: {e}"),
             Ok(list) => {

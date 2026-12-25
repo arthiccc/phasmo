@@ -1117,6 +1117,13 @@ impl App {
             });
         }
         head(ui, "How to spot it");
+        let wide = ui.available_width().min(620.0);
+        let says = crate::haunt::show(ui, x.id, Vec2::new(wide, 200.0));
+        // Always two lines high, so that the page does not jump when the text changes.
+        ui.allocate_ui(Vec2::new(wide, 38.0), |ui| {
+            ui.set_min_height(38.0);
+            ui.label(RichText::new(says).strong());
+        });
         for line in plain::spot(x.id) {
             ui.label(format!("\u{2022} {line}"));
         }

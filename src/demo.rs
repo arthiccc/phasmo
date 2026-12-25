@@ -3,13 +3,13 @@ use crate::place;
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 use std::f32::consts::PI;
 
-const WALL: Color32 = Color32::from_rgb(34, 38, 48);
-const LINE: Color32 = Color32::from_rgb(78, 86, 104);
-const GHOST: Color32 = Color32::from_rgb(205, 215, 235);
-const GREEN: Color32 = Color32::from_rgb(90, 225, 120);
-const RED: Color32 = Color32::from_rgb(235, 80, 70);
-const AMBER: Color32 = Color32::from_rgb(240, 185, 80);
-const LIGHT: Color32 = Color32::from_rgb(255, 244, 205);
+pub const WALL: Color32 = Color32::from_rgb(34, 38, 48);
+pub const LINE: Color32 = Color32::from_rgb(78, 86, 104);
+pub const GHOST: Color32 = Color32::from_rgb(205, 215, 235);
+pub const GREEN: Color32 = Color32::from_rgb(90, 225, 120);
+pub const RED: Color32 = Color32::from_rgb(235, 80, 70);
+pub const AMBER: Color32 = Color32::from_rgb(240, 185, 80);
+pub const LIGHT: Color32 = Color32::from_rgb(255, 244, 205);
 
 /// What the drawings need besides the tier.
 pub struct Look {
@@ -18,31 +18,31 @@ pub struct Look {
     pub pill: i32,
 }
 
-struct Stage<'a> {
-    p: &'a Painter,
-    r: Rect,
-    t: f32,
+pub struct Stage<'a> {
+    pub p: &'a Painter,
+    pub r: Rect,
+    pub t: f32,
 }
 
 impl Stage<'_> {
     /// Both from 0 to 1.
-    fn at(&self, x: f32, y: f32) -> Pos2 {
+    pub fn at(&self, x: f32, y: f32) -> Pos2 {
         self.r.min + Vec2::new(x * self.r.width(), y * self.r.height())
     }
     /// Runs from 0 to 1 every so many seconds.
-    fn run(&self, seconds: f32) -> f32 {
+    pub fn run(&self, seconds: f32) -> f32 {
         (self.t / seconds).fract()
     }
     /// There and back.
-    fn swing(&self, seconds: f32) -> f32 {
+    pub fn swing(&self, seconds: f32) -> f32 {
         let v = self.run(seconds) * 2.0;
         if v < 1.0 { v } else { 2.0 - v }
     }
-    fn say(&self, at: Pos2, text: impl ToString, size: f32, c: Color32) {
+    pub fn say(&self, at: Pos2, text: impl ToString, size: f32, c: Color32) {
         self.p.text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), c);
     }
     /// Seen from the side, standing on `foot`.
-    fn ghost(&self, foot: Pos2, tall: f32, c: Color32) {
+    pub fn ghost(&self, foot: Pos2, tall: f32, c: Color32) {
         let wide = tall * 0.2;
         self.p.circle_filled(foot - Vec2::new(0.0, tall * 0.88), tall * 0.12, c);
         let mut edge = vec![foot + Vec2::new(-wide * 0.55, -tall * 0.78), foot + Vec2::new(wide * 0.55, -tall * 0.78)];
@@ -53,12 +53,12 @@ impl Stage<'_> {
         self.p.add(Shape::convex_polygon(edge, c, Stroke::NONE));
     }
     /// Seen from above.
-    fn head(&self, at: Pos2, c: Color32) {
+    pub fn head(&self, at: Pos2, c: Color32) {
         self.p.circle_filled(at, self.r.height() * 0.05, c);
         self.p.circle_stroke(at, self.r.height() * 0.05 + 3.0, Stroke::new(1.0, c.gamma_multiply(0.5)));
     }
     /// A slice of light. Angles in radians, 0 is to the right.
-    fn cone(&self, from: Pos2, turn: f32, half: f32, far: f32, c: Color32) {
+    pub fn cone(&self, from: Pos2, turn: f32, half: f32, far: f32, c: Color32) {
         let steps = 28;
         let mut m = egui::Mesh::default();
         m.colored_vertex(from, c);
@@ -69,7 +69,7 @@ impl Stage<'_> {
         self.p.add(m);
     }
     /// A player, from the side.
-    fn person(&self, foot: Pos2, tall: f32, c: Color32) {
+    pub fn person(&self, foot: Pos2, tall: f32, c: Color32) {
         let part = |x: f32, top: f32, w: f32, h: f32| {
             self.p.rect_filled(Rect::from_min_size(foot + Vec2::new((x - w / 2.0) * tall, -top * tall), Vec2::new(w, h) * tall), tall * 0.05, c);
         };
@@ -78,10 +78,10 @@ impl Stage<'_> {
         part(-0.07, 0.38, 0.11, 0.38);
         part(0.07, 0.38, 0.11, 0.38);
     }
-    fn floor(&self) {
+    pub fn floor(&self) {
         self.p.line_segment([self.at(0.0, 0.9), self.at(1.0, 0.9)], Stroke::new(2.0, LINE));
     }
-    fn bar(&self, area: Rect, part: f32, c: Color32) {
+    pub fn bar(&self, area: Rect, part: f32, c: Color32) {
         self.p.rect_filled(area, 4.0, Color32::from_gray(45));
         self.p.rect_filled(Rect::from_min_size(area.min, Vec2::new(area.width() * part.clamp(0.0, 1.0), area.height())), 4.0, c);
     }

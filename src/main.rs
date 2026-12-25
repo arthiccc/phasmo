@@ -11,6 +11,7 @@ mod ear;
 mod find;
 mod game;
 mod gear;
+mod haunt;
 mod items;
 mod level;
 mod photo;
