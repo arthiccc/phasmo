@@ -36,7 +36,7 @@ const BODY: [V3; 4] = [[0.1, -0.1, 0.1], [-0.1, -0.1, -0.1], [0.1, -0.1, -0.1], 
 /// The eyes: above the middle of the player, and in front of it.
 const HEAD_AT: [f32; 2] = [0.886, 0.08];
 /// Only used for the drawn pose. The points do not depend on it.
-const CROUCH_EYES: f32 = 1.05;
+const CROUCH_EYES: f32 = 0.93;
 
 fn shape(head: [V3; 4], body: [V3; 4], head_at: [f32; 2], crouch_eyes: f32, crouch: bool) -> Shape {
     // Crouched, the game takes the camera's move away again, so the points end up at the middle of the player.
@@ -231,14 +231,19 @@ impl Reader {
 
     /// How far below the middle of the player the camera is when crouched. The two objects and the camera come before it.
     fn crouched(&mut self, scripts: &HashMap<i64, String>) -> Res<f32> {
-        let id = *self.scripted(scripts, "PCCrouch")?.first().ok_or("no crouch settings")?;
-        let raw = self.file(FILE)?.raw(id)?;
-        let mut c = Cursor::new(&raw);
-        c.take(12 + 4 + 12)?;
-        c.string()?;
-        c.take(3 * 12)?;
-        let at = vec3(&mut c)?;
-        if at[1].abs() < 0.6 && at[0].abs() < 1.0 { Ok(at[1]) } else { Err(format!("strange crouch height {at:?}").into()) }
+        // One of them is an empty leftover.
+        for id in self.scripted(scripts, "PCCrouch")? {
+            let raw = self.file(FILE)?.raw(id)?;
+            let mut c = Cursor::new(&raw);
+            c.take(12 + 4 + 12)?;
+            c.string()?;
+            c.take(3 * 12 + 4)?; // three links and a switch
+            let at = vec3(&mut c)?;
+            if at != [0.0; 3] && at.iter().all(|v| v.abs() < 0.6) {
+                return Ok(at[1]);
+            }
+        }
+        Err("no crouch settings".into())
     }
 
     pub fn body(&mut self, scripts: &HashMap<i64, String>) -> Res<Body> {

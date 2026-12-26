@@ -161,9 +161,13 @@ impl Kits {
 
 const COLD: Color32 = Color32::from_rgb(120, 215, 235);
 
-/// How full the tube of the Tier I Thermometer is.
+/// How full the tube of the Tier I Thermometer is, from the game's own shader: -10 to 45 degrees between two heights.
+// i disassembled a shader for a thermometer. a THERMOMETER
 fn tube(t: f32) -> f32 {
-    ((t + 20.0) / 50.0).clamp(0.05, 1.0)
+    const RANGE: [f32; 2] = [-0.07, 0.075];
+    const GLASS: [f32; 2] = [-0.11418, 0.1052];
+    let high = RANGE[0] + (t + 10.0) / 55.0 * (RANGE[1] - RANGE[0]);
+    ((high - GLASS[0]) / (GLASS[1] - GLASS[0])).clamp(0.05, 1.0)
 }
 
 /// A closer look at the reading: the screen, or the end of the red line.
@@ -317,12 +321,18 @@ pub fn cold(ui: &Ui) -> (Act, &'static str) {
         _ => 0.9,
     };
     let z = ((run - 1.2) / 0.9).clamp(0.0, 1.0).min(((10.6 - run) / 0.7).clamp(0.0, 1.0));
-    (Act::Cold(t, z), if t < 1.0 { "0.9 is below 1.0: mark Freezing. (Tier I: line only roughly there)" } else if t < 6.0 { "Cold, but only below 1.0 counts" } else { "Give it some seconds" })
+    (Act::Cold(t, z), if t < 1.0 { "0.9 is below 1.0: mark Freezing" } else if t < 6.0 { "Cold, but only below 1.0 counts" } else { "Give it some seconds" })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_red_line_follows_the_shader() {
+        assert!((tube(-10.0) - 0.2014).abs() < 0.001 && (tube(45.0) - 0.8623).abs() < 0.001);
+        assert!((tube(0.9) - 0.3324).abs() < 0.001);
+    }
 
     #[test]
     fn the_needle_follows_the_games_angles() {
