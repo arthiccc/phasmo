@@ -115,7 +115,7 @@ stays on top of the game. play in borderless or windowed.
 after a game update:
 - `phasmo.exe check "<game folder>" > check.txt` tries every map and collection picture and writes down which ones it couldn't read
 - `phasmo.exe dump "<game folder>"` packs what's needed to check the numbers again into a `phasmo-dump` folder
-- `phasmo.exe player "<game folder>"` packs only the player model + the points the ghost looks at, a few mb
+- `phasmo.exe player "<game folder>"` packs only the player model + the points the ghost looks at + the tier 1 thermometer, about 80 mb
 
 ## run it
 
@@ -130,6 +130,10 @@ build urself: `cargo build --release`. or don't, github actions builds the exe o
 when u give something away, u mostly don't find out if it worked. people tell u when it breaks. when it helps they just keep playing, which is what they should do, but from here it looks the same as nobody using it.
 
 so if this app helped u in any way, tell me. i'm [arthic09 on steam](https://steamcommunity.com/id/arthic09) and `weeplmns` on discord. it doesn't have to be long. a "ty" makes my day.
+
+## license
+
+[AGPL-3.0](LICENSE). use it, change it, share it. if u share ur version or run it online for others, share its code under the same license too. only my code and drawings, not the game's stuff.
 
 not affiliated w/ Kinetic Games. the game's data, text, maps, pictures and models are theirs, and are read from ur own copy.
 
