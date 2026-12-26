@@ -261,6 +261,9 @@ pub struct App {
     voices: Voices,
     album: Album,
     kits: crate::kit::Kits,
+    /// The small house to try a ghost in, and whether it shows instead of the drawing.
+    house: crate::hunt::Hunt,
+    trying: bool,
     board: BoardTab,
     store: StoreTab,
     /// The player's own level, 0 if not told.
@@ -403,6 +406,8 @@ impl App {
             voices: Voices::default(),
             album: Album::default(),
             kits: Default::default(),
+            house: Default::default(),
+            trying: false,
             board: BoardTab::default(),
             store: StoreTab::default(),
             level: get("level").and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -1249,9 +1254,14 @@ impl App {
                 }
             }
             Block::Spot => {
-                head(ui, "How to spot it");
+                ui.horizontal(|ui| {
+                    head(ui, "How to spot it");
+                    ui.selectable_value(&mut self.trying, false, "Watch");
+                    ui.selectable_value(&mut self.trying, true, "Try it").on_hover_text("Use its ability, or run from it in a hunt with the game's real speeds");
+                });
                 let wide = ui.available_width().min(620.0);
-                let says = crate::haunt::show(ui, x.id, Vec2::new(wide, (wide * 0.42).clamp(150.0, 200.0)));
+                let size = Vec2::new(wide, (wide * 0.42).clamp(150.0, 200.0));
+                let says = if self.trying { self.house.show(ui, x.id, size) } else { crate::haunt::show(ui, x.id, size) };
                 // Always the same height, so that the page does not jump when the text changes.
                 let room = if wide < 420.0 { 50.0 } else { 34.0 };
                 ui.allocate_ui(Vec2::new(wide, room), |ui| {

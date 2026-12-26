@@ -16,6 +16,7 @@ mod game;
 mod gear;
 mod haunt;
 mod items;
+mod hunt;
 mod kit;
 mod level;
 mod myth;

@@ -818,12 +818,13 @@ const fn topic(group: &'static str, section: &'static str, name: &'static str, a
 /// The first page follows the team size and the last one is made of checked claims, so those two have no section.
 const PLAN: &str = "";
 const MYTHS: &str = "?";
-pub const MYTH_PAGE: usize = 9;
-const TOPICS: [Topic; 10] = [
+pub const MYTH_PAGE: usize = 10;
+const TOPICS: [Topic; 11] = [
     topic("Your game", PLAN, "My plan", "What to carry and who does what"),
     topic("Your game", "Objectives fast", "Objectives fast", "Finish them in the best order"),
     topic("Your game", "Placement", "Where to put things", "D.O.T.S, camera, book, crucifix"),
     topic("The ghost", "Ghost events", "Ghost events", "When they start, how to ask for one"),
+    topic("The ghost", "Running from it", "Running", "Your speed, its speed, sprint"),
     topic("The ghost", "How the ghost decides", "How it thinks", "Hunts, evidence chances, cold"),
     topic("The ghost", "Ghosts that change with team size", "Ghosts and team size", "Who is worse in a group"),
     topic("Harder games", "Zero evidence", "Zero evidence", "Find it without any evidence"),

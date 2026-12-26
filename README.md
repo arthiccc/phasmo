@@ -21,6 +21,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **ghosts:** click an evidence (or press its key) and the list shrinks, also on difficulties that hide some. right click or the cross = its not that one. the small number = ghosts left if u find it
 - **one page per ghost:** in plain words, what to find and how, how to spot it, what it does in a hunt, how to stay safe, and how to recognise it w/ 0 evidence. the exact numbers + journal text fold out below
 - **a moving drawing for every ghost:** what gives it away next to what other ghosts do, with the real speeds and meters. like Myling goes silent after 12 m, others after 20 m, or how a Deogen, Oni and Phantom blink
+- **try it:** a small house on every ghost's page. press its ability (Yurei door, Wraith teleport, Jinn sanity zap, Obake fingers) or start a hunt and run. real speeds, blinks, hearing range, sprint and incense from the game code, only the house is mine
 - **every evidence with pics:** EMF 5 on all 3 readers, Spirit Box answers u can play, all kinds of UV prints + where to look, all 3 writing books
 - **ghost events:** when they start, how close is too close, and how to ask for one
 - **true or false:** common myths checked in the game code (like "only Yurei doors click", nope)
@@ -47,6 +48,8 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust) and [bg3
 - **collection:** every id card, badge, achievement, charm, event trophy + lobby piece in ur game version as a picture gallery, w/ how to get it (where the game says so) and whether its tied to an event. tick what u have, the app can't see ur account. filter to only what u miss, or hide events, streams + staff stuff
 - **collection pictures:** loaded from ur own game files, none are in this repo. click one to see it large. trophies + lobby pieces are drawn from the game's 3d models, drag to turn them. foil cards also show their shiny layer
 - **team guide:** a page for each topic (W / S), search in it, and a plan for solo to squad (A / D). what to grab each trip w/ 3 slots, solo to squad, so u walk less. also how the ghost decides things, evidence chances and a zero evidence list. plus how long ur sanity lasts on the map u picked. also [here to read](docs/guide.md)
+
+![running from a Deogen: fast from far away, nearly stops up close](docs/try.gif)
 
 ![narrowed down to a few ghosts w/ the timers running](docs/narrow.png)
 

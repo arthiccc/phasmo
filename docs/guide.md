@@ -332,6 +332,15 @@ All of this is read from the game's code (0.21.1.0).
 - When it goes for the breaker and it is on, it always turns it off. When it is off, it turns it on 1 in 5 times.
 - A ghost that turns it off is not a Jinn. A ghost that turns it on is not a Hantu. The Hantu goes for it twice as often.
 
+## Running from it
+
+- You walk 1.6 m/s and sprint 3.0 m/s. A normal ghost starts at 1.7, so it catches a walker.
+- A full sprint lasts 3 seconds. Use it all up and you cannot sprint for 5 seconds. Stop a bit earlier and it fills again after 2 seconds.
+- Most ghosts get 5% faster for every second they see you, up to 1.65 times. That takes 13 seconds. An Aswang needs 9.
+- Out of sight it hardly slows down: only 1% per second. So hide early, not late.
+- A Deogen is at full speed from 5.3 m and slowest within 2.4 m of you.
+- Try all of this on a ghost's page: How to spot it, then Try it.
+
 ## Zero evidence
 
 The rules are from the game files. The order is advice, based on what experienced players do. It has not been tested in matches.

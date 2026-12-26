@@ -355,6 +355,16 @@ fn visible(t: f32, shown: &[f32], apart: &[f32]) -> bool {
     false
 }
 
+/// Whether you would see this ghost at this moment of a hunt.
+pub fn seen(ghost: i32, t: f32) -> bool {
+    let (.., shown, apart, _) = BLINKERS.into_iter().find(|b| b.0 == ghost).unwrap_or(BLINKERS[1]);
+    visible(t, shown, apart)
+}
+
+pub fn name(ghost: i32) -> &'static str {
+    NAMES.iter().map(|n| (n.0, n.1)).chain(BLINKERS.iter().map(|b| (b.0, b.1))).find(|n| n.0 == ghost).map_or("another ghost", |n| n.1)
+}
+
 /// Four hunts next to each other, blinking with the game's own times.
 fn blink(s: &Stage, ghost: i32, says: &str) -> String {
     let high = s.r.height();
@@ -658,11 +668,11 @@ fn mask(s: &Stage) -> String {
 fn closer(s: &Stage) -> String {
     const FAR: f32 = 12.0;
     s.floor();
-    // Fast while far, slow when close. The game only gives both ends, the part between is drawn as a straight line.
+    // Fast while far, slow when close, by the game's own formula.
     let (mut gap, mut v) = (FAR, 3.0);
     let now = s.run(8.0) * 8.0;
     for _ in 0..(now / 0.02) as usize {
-        v = (0.4 + 2.6 * ((gap - 2.0) / 4.0)).clamp(0.4, 3.0);
+        v = crate::hunt::deogen(gap);
         gap = (gap - v * 0.02).max(0.6);
     }
     let x = 0.86 - 0.8 * gap / FAR;

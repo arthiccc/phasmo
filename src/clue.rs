@@ -20,7 +20,7 @@ pub fn pictures(e: Evidence) -> Vec<(Key, &'static str)> {
         ],
         Evidence::Orb => vec![(Key::Photo("Orbs 1"), "small dot"), (Key::Photo("Orbs 2"), "small dot")],
         Evidence::Writing => vec![(Key::Photo("Writing"), "what it draws")],
-        Evidence::Freezing => vec![(Key::Photo("Freezing 1"), "below 0"), (Key::Photo("Freezing 2"), "below 0")],
+        Evidence::Freezing => vec![(Key::Photo("Freezing 1"), "Freezing"), (Key::Photo("Freezing 2"), "Freezing")],
         Evidence::Dots => vec![(Key::Photo("Dots 1"), "green figure"), (Key::Photo("Dots 2"), "green figure")],
     }
 }
