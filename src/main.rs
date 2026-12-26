@@ -53,6 +53,13 @@ fn main() -> eframe::Result {
             check(Path::new(dir));
             return Ok(());
         }
+        if cmd == "player" {
+            if let Err(e) = dump::player(Path::new(dir), "resources.assets", "PlayerLOSTarget") {
+                eprintln!("failed: {e}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         if cmd == "dump" {
             if let Err(e) = dump::run(Path::new(dir)) {
                 eprintln!("failed: {e}");

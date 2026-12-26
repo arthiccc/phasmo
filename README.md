@@ -112,6 +112,7 @@ stays on top of the game. play in borderless or windowed.
 after a game update:
 - `phasmo.exe check "<game folder>" > check.txt` tries every map and collection picture and writes down which ones it couldn't read
 - `phasmo.exe dump "<game folder>"` packs what's needed to check the numbers again into a `phasmo-dump` folder
+- `phasmo.exe player "<game folder>"` packs only the player model + the points the ghost looks at, a few mb
 
 ## run it
 

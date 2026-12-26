@@ -128,3 +128,186 @@ pub fn run(game: &Path) -> Result<(), Box<dyn Error>> {
     println!("done: {} objects saved in {}", kept, out.display());
     Ok(())
 }
+
+const TRANSFORM: i32 = 4;
+const MESH: i32 = 43;
+const CLIP: i32 = 74;
+const AVATAR: i32 = 90;
+const SKINNED: i32 = 137;
+
+/// Collects objects together with everything that hangs on the same thing.
+struct Catch<'a> {
+    data: &'a Path,
+    files: std::collections::HashMap<String, SerializedFile>,
+    done: std::collections::HashSet<(String, i64)>,
+    out: GzEncoder<Parts>,
+    kept: usize,
+}
+
+impl Catch<'_> {
+    fn open(&mut self, name: &str) -> io::Result<&mut SerializedFile> {
+        if !self.files.contains_key(name) {
+            self.files.insert(name.to_owned(), SerializedFile::open(&self.data.join(name))?);
+        }
+        Ok(self.files.get_mut(name).unwrap())
+    }
+
+    fn keep(&mut self, name: &str, id: i64) -> io::Result<Vec<u8>> {
+        let f = self.open(name)?;
+        let class = f.find(id).map_or(-1, |o| o.class_id);
+        let raw = f.raw(id)?;
+        if self.done.insert((name.to_owned(), id)) {
+            writeln!(self.out, "{name}\t{id}\t{class}\t\t{}", raw.len())?;
+            self.out.write_all(&raw)?;
+            self.kept += 1;
+            if class == MESH {
+                self.shape(name, id, &raw)?;
+            }
+        }
+        Ok(raw)
+    }
+
+    /// The corners of a mesh are often in a second file: place, size and file name are its last fields.
+    fn shape(&mut self, name: &str, id: i64, raw: &[u8]) -> io::Result<()> {
+        let Some(at) = (raw.len().saturating_sub(80)..raw.len()).find(|p| raw[*p..].starts_with(b"archive:") || raw[*p..].starts_with(b"resources.assets") || raw[*p..].starts_with(b"sharedassets")) else { return Ok(()) };
+        if at < 16 {
+            return Ok(());
+        }
+        let mut c = unity::Cursor::new(&raw[at - 16..]);
+        let (offset, size, path) = (c.i64()? as u64, c.count()?, c.string()?);
+        if size == 0 || size > 64 << 20 {
+            return Ok(());
+        }
+        match crate::level::stream(self.data, &path, offset, size) {
+            Ok(all) => {
+                writeln!(self.out, "{name}\t{id}\t-43\t\t{}", all.len())?;
+                self.out.write_all(&all)?;
+            }
+            Err(e) => println!("  shape {id}: {e}"),
+        }
+        Ok(())
+    }
+
+    /// Everything of this class that the raw data points to.
+    fn pointed(&mut self, name: &str, raw: &[u8], class: i32) -> io::Result<Vec<(String, i64)>> {
+        let externals = self.open(name)?.externals.clone();
+        let mut out = Vec::new();
+        for at in (0..raw.len().saturating_sub(11)).step_by(4) {
+            let file = i32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+            let id = i64::from_le_bytes(raw[at + 4..at + 12].try_into().unwrap());
+            let to = match file {
+                0 => name.to_owned(),
+                n if n > 0 && (n as usize) <= externals.len() => externals[n as usize - 1].rsplit('/').next().unwrap_or_default().to_owned(),
+                _ => continue,
+            };
+            if id > 0 && (to.ends_with(".assets") || to.starts_with("level")) && self.open(&to).is_ok_and(|f| f.find(id).is_some_and(|o| o.class_id == class)) {
+                out.push((to, id));
+            }
+        }
+        Ok(out)
+    }
+
+    /// A transform and all below it, with the parts on each.
+    fn tree(&mut self, name: &str, transform: i64) -> io::Result<()> {
+        let mut open = vec![transform];
+        while let Some(t) = open.pop() {
+            if self.done.contains(&(name.to_owned(), t)) {
+                continue;
+            }
+            let raw = self.keep(name, t)?;
+            let mut c = unity::Cursor::new(&raw);
+            let object = c.ptr()?.1;
+            c.take(40)?;
+            for _ in 0..c.count()? {
+                open.push(c.ptr()?.1);
+            }
+            let raw = self.keep(name, object)?;
+            let mut c = unity::Cursor::new(&raw);
+            for _ in 0..c.count()? {
+                let id = c.ptr()?.1;
+                let Some((class, size)) = self.open(name)?.find(id).map(|o| (o.class_id, o.size)) else { continue };
+                if size > MAX_OBJECT {
+                    continue;
+                }
+                let part = self.keep(name, id)?;
+                if class == SKINNED {
+                    for (file, mesh) in self.pointed(name, &part, MESH)? {
+                        self.keep(&file, mesh)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Packs only the player: body, bones, the points the ghost looks at, and the crouch pose.
+// smile, u are being dumped
+pub fn player(game: &Path, file: &str, script: &str) -> Result<(), Box<dyn Error>> {
+    let data = game.join("Phasmophobia_Data");
+    if !data.is_dir() {
+        return Err(format!("no Phasmophobia_Data folder in {}", game.display()).into());
+    }
+    let dir = game.join("phasmo-dump");
+    fs::create_dir_all(&dir)?;
+    println!("reading script names...");
+    let names = script_names(&data)?;
+    let mut c = Catch { data: &data, files: Default::default(), done: Default::default(), out: gz(dir.join("player.gz")), kept: 0 };
+    let f = c.open(file)?;
+    let globals = f.externals.iter().position(|e| e == "globalgamemanagers.assets").map(|i| i as i32 + 1);
+    let wanted: Vec<bool> = f.scripts.iter().map(|(file, id)| Some(*file) == globals && names.get(id).is_some_and(|n| n == script)).collect();
+    let found: Vec<i64> = f.objects.iter().filter(|o| o.class_id == MONO_BEHAVIOUR && wanted.get(o.script as usize) == Some(&true)).map(|o| o.path_id).collect();
+    println!("{} of {script} in {file}", found.len());
+    for id in found {
+        // Up to the top, then everything below.
+        let f = c.open(file)?;
+        let raw = f.raw(id)?;
+        let object = f.raw(unity::Cursor::new(&raw).ptr()?.1)?;
+        let mut o = unity::Cursor::new(&object);
+        let mut at = None;
+        for _ in 0..o.count()? {
+            let id = o.ptr()?.1;
+            if f.find(id).is_some_and(|o| matches!(o.class_id, TRANSFORM | unity::RECT_TRANSFORM)) {
+                at = Some(id);
+            }
+        }
+        let Some(mut at) = at else { continue };
+        loop {
+            let raw = f.raw(at)?;
+            let mut t = unity::Cursor::new(&raw);
+            t.take(52)?;
+            let n = t.count()?;
+            t.take(n * 12)?;
+            match t.ptr()?.1 {
+                0 => break,
+                up => at = up,
+            }
+        }
+        c.tree(file, at)?;
+    }
+    println!("clothes...");
+    let skinned: Vec<i64> = c.open("level2")?.objects.iter().filter(|o| o.class_id == SKINNED).map(|o| o.path_id).collect();
+    for id in skinned {
+        let raw = c.open("level2")?.raw(id)?;
+        for (to, mesh) in c.pointed("level2", &raw, MESH)? {
+            if to == "resources.assets" {
+                c.keep(&to, mesh)?;
+            }
+        }
+    }
+    println!("crouch pose...");
+    let clips: Vec<(i64, u64, usize, i32)> = c.open(file)?.objects.iter().filter(|o| matches!(o.class_id, CLIP | AVATAR) && o.size <= MAX_OBJECT).map(|o| (o.path_id, o.offset, o.size as usize, o.class_id)).collect();
+    let mut left = 60;
+    for (id, offset, size, class) in clips {
+        let head = c.open(file)?.read(offset, size.min(200))?;
+        let name = unity::Cursor::new(&head).string().unwrap_or_default().to_lowercase();
+        if left > 0 && (name.contains("crouch") || class == AVATAR && (name.contains("player") || name.contains("pc") || name.contains("rigged"))) {
+            c.keep(file, id)?;
+            left -= 1;
+        }
+    }
+    let kept = c.kept;
+    c.out.finish()?.flush()?;
+    println!("done: {kept} objects saved in {}", dir.display());
+    Ok(())
+}
