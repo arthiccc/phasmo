@@ -194,7 +194,7 @@ fn screen(p: &egui::Painter, m: &Model, view: (f32, f32), item: &str, tier: usiz
             for n in 1..=5 {
                 plate(&format!("Value Group/{n}"), if n <= level { ink } else { Color32::from_rgb(145, 162, 130) });
             }
-            text("Range Value", ["--", "2.1m", "1.6m", "1.2m", "0.9m"][level - 1], 0.9);
+            text("Range Value", ["--", "2.1m", "1.6m", "1.2m", "0.9m"][level - 1], 0.55);
             text("Direction", "DIR", 0.8);
             if let Some(q) = find("Compass Circle") {
                 let (mid, r) = (q[0] + (q[2] - q[0]) / 2.0, q[0].distance(q[1]) * 0.42);

@@ -317,7 +317,9 @@ impl Hunt {
 
     /// Whether it sees you right now.
     fn sees(&self) -> bool {
-        self.blind <= 0.0 && clear(self.it, self.you, 0.0)
+        // Read from the game's code: a Kormos only sees who sprints, or who is right next to it.
+        let blind = self.mask == id::KORMOS && (self.you - self.it).length() > 0.5 && !(self.pace == 2 && self.moved < 0.3 && self.tired <= 0.0);
+        self.blind <= 0.0 && !blind && clear(self.it, self.you, 0.0)
     }
 
     /// How far it hears you, for what you are doing now. 0 when you make no noise.

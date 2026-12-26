@@ -818,13 +818,15 @@ const fn topic(group: &'static str, section: &'static str, name: &'static str, a
 /// The first page follows the team size and the last one is made of checked claims, so those two have no section.
 const PLAN: &str = "";
 const MYTHS: &str = "?";
-pub const MYTH_PAGE: usize = 10;
-const TOPICS: [Topic; 11] = [
+const SIGHT: &str = "What it sees";
+pub const MYTH_PAGE: usize = 11;
+const TOPICS: [Topic; 12] = [
     topic("Your game", PLAN, "My plan", "What to carry and who does what"),
     topic("Your game", "Objectives fast", "Objectives fast", "Finish them in the best order"),
     topic("Your game", "Placement", "Where to put things", "D.O.T.S, camera, book, crucifix"),
     topic("The ghost", "Ghost events", "Ghost events", "When they start, how to ask for one"),
     topic("The ghost", "Running from it", "Running", "Your speed, its speed, sprint"),
+    topic("The ghost", SIGHT, "Can it see me?", "Your hitbox, standing and crouched"),
     topic("The ghost", "How the ghost decides", "How it thinks", "Hunts, evidence chances, cold"),
     topic("The ghost", "Ghosts that change with team size", "Ghosts and team size", "Who is worse in a group"),
     topic("Harder games", "Zero evidence", "Zero evidence", "Find it without any evidence"),
@@ -846,6 +848,7 @@ pub struct GuideTab {
     answer: Option<crate::myth::Answer>,
     /// The picked page starts at its top.
     fresh: bool,
+    sight: crate::sight::Sight,
 }
 
 /// A page in blocks: what comes before the first bold line, then each bold line with its text.
@@ -1070,6 +1073,11 @@ impl GuideTab {
             PLAN => self.plan(ui, g, album, map, d, blood_moon, picked),
             MYTHS => self.claims(ui),
             title => {
+                if title == SIGHT {
+                    self.sight.show(ui, g);
+                    ui.weak(self.sight.note());
+                    ui.add_space(6.0);
+                }
                 let (pictures, texts) = (drawings(title), blocks(section(title)));
                 // A table does not fit in a narrow column.
                 let most = if section(title).contains("\n|") { 2 } else { 3 };

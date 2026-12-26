@@ -1,5 +1,7 @@
 //! Ghost sounds, read and decoded from the user's own game files when a play button is pressed.
 //! The game keeps them as FSB5 banks: Vorbis packets whose setup header is only named by its checksum.
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::collections::HashMap;
 use std::error::Error;
 use std::io::Read;
@@ -453,7 +455,14 @@ pub struct Voices {
     /// The scenes beep along, with the reader of this tier.
     pub loud: bool,
     pub tier: usize,
-    beat: usize,
+    /// The step, tier and switch that were last heard.
+    heard: (usize, usize, bool),
+    /// The reading that has to sound as soon as nothing else is loading.
+    wish: Option<(usize, usize)>,
+    /// Counts up with every sound, so that one that was slow to load does not play over a newer one.
+    turn: Arc<AtomicUsize>,
+    /// Finds the EMF sounds ahead of time.
+    ahead: Option<Receiver<(Kind, Vec<Clip>)>>,
 }
 
 impl Voices {
@@ -477,23 +486,56 @@ impl Voices {
     /// The sound of an EMF Reader at a level from 2 to 5, as the game plays it.
     // beep. beep. bEEp. BEEP. (this is what 4 years of college sounds like)
     pub fn emf(&mut self, ctx: &Context, tier: usize, level: usize, data: &Path, scripts: &HashMap<i64, String>) {
+        // Whatever is still loading is not wanted any more.
+        self.turn.fetch_add(1, Ordering::Relaxed);
+        self.wish = (level > 1).then_some((tier, level));
+        self.next_wish(ctx, data, scripts);
+    }
+
+    /// Keeps going while no scene runs.
+    pub fn hold(&mut self, ctx: &Context, data: &Path, scripts: &HashMap<i64, String>) {
+        self.heard.0 = 0;
+        self.next_wish(ctx, data, scripts);
+    }
+
+    fn next_wish(&mut self, ctx: &Context, data: &Path, scripts: &HashMap<i64, String>) {
         self.finish();
-        if level < 2 || self.busy.is_some() {
+        let ahead = self.ahead.get_or_insert_with(|| {
+            let (tell, told) = channel();
+            let (data, scripts) = (data.to_owned(), scripts.clone());
+            std::thread::spawn(move || {
+                for (tier, five) in [(0, false), (0, true), (1, true), (2, false), (2, true)] {
+                    if let Ok(list) = clips(&data, &scripts, Kind::Emf(tier, five)) {
+                        let _ = tell.send((Kind::Emf(tier, five), list));
+                    }
+                }
+            });
+            told
+        });
+        for (kind, list) in ahead.try_iter() {
+            self.known.entry(kind).or_insert(list);
+        }
+        if self.busy.is_some() {
             return;
         }
+        let Some((tier, level)) = self.wish.take() else { return };
         // Tier II has one beep that gets higher with each level. The others have their own sound for 5.
         let kind = Kind::Emf(tier, tier == 1 || level == 5);
         self.start(ctx, kind, if tier == 1 { emf_pitch(level) } else { 1.0 }, data.to_owned(), scripts);
     }
 
-    /// Plays along with the scene: one sound each time its number changes.
+    /// Plays along with the scene: at once when its step, the tier or the switch changes.
     pub fn along(&mut self, ctx: &Context, beat: usize, level: usize, data: &Path, scripts: &HashMap<i64, String>) {
-        if self.beat != beat {
-            self.beat = beat;
+        let now = (beat, self.tier, self.loud);
+        if self.heard != now {
+            self.heard = now;
             if self.loud {
                 self.emf(ctx, self.tier, level, data, scripts);
+            } else {
+                self.wish = None;
             }
         }
+        self.next_wish(ctx, data, scripts);
     }
 
     fn finish(&mut self) {
@@ -521,13 +563,17 @@ impl Voices {
         // The names are only needed to find the sounds the first time.
         let scripts = if known.is_none() { scripts.clone() } else { HashMap::new() };
         self.busy = Some((kind, rx));
+        let (turn, mine) = (self.turn.clone(), self.turn.fetch_add(1, Ordering::Relaxed) + 1);
         std::thread::spawn(move || {
             let run = || -> Res<(Vec<Clip>, usize)> {
                 let list = match known {
                     Some(l) => l,
                     None => clips(&data, &scripts, kind)?,
                 };
-                play(pitched(load(&data, &list[n % list.len()])?, pitch));
+                let sound = pitched(load(&data, &list[n % list.len()])?, pitch);
+                if turn.load(Ordering::Relaxed) == mine {
+                    play(sound);
+                }
                 Ok((list, n))
             };
             let _ = tx.send(run().map_err(|e| e.to_string()));
@@ -570,6 +616,26 @@ mod tests {
         }
         assert_eq!(n, 137);
         assert!(setup(1).is_err());
+    }
+
+    #[test]
+    fn switching_the_tier_sounds_at_once() {
+        let (ctx, none) = (Context::default(), HashMap::new());
+        let mut v = Voices { loud: true, ..Default::default() };
+        let go = |v: &mut Voices, beat| {
+            // Something else is still loading, so the wish stays visible.
+            v.busy = Some((Kind::Whisper, channel().1));
+            v.along(&ctx, beat, 3, Path::new("nowhere"), &none);
+            v.wish.take()
+        };
+        assert_eq!(go(&mut v, 3), Some((0, 3)));
+        assert_eq!(go(&mut v, 3), None);
+        v.tier = 2;
+        assert_eq!(go(&mut v, 3), Some((2, 3)));
+        v.loud = false;
+        assert_eq!(go(&mut v, 4), None);
+        v.loud = true;
+        assert_eq!(go(&mut v, 4), Some((2, 3)));
     }
 
     #[test]

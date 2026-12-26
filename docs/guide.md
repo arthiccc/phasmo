@@ -341,6 +341,29 @@ All of this is read from the game's code (0.21.1.0).
 - A Deogen is at full speed from 5.3 m and slowest within 2.4 m of you.
 - Try all of this on a ghost's page: How to spot it, then Try it.
 
+## What it sees
+
+**How it looks for you**
+- Its eyes are 1.5 m above the floor. There is no limit to the sides, so it also sees what is behind it.
+- It looks at 8 points on you: 4 around your head and 4 around your body, each only 10 cm from the middle.
+- It sees you when all 4 points of one group are free. If at least one point of both groups is covered, you are hidden.
+- Arms, legs and feet do not count. They can stick out.
+- The points sit a bit in front of the body that others see, about 20 cm.
+
+**Standing or crouching**
+- The body points are at 0.73 m and stay there when you crouch.
+- The head points go from 1.62 m down to 0.73 m, so then all 8 are at the same height.
+- That is why crouching only helps behind something: in the open it sees you just as well.
+
+**What blocks its view**
+- Walls, floors, closed doors and furniture that cannot be moved.
+- Loose items do not block it, no matter how big.
+- A Kormos is different: it only sees you while you sprint, or from half a metre away. It goes by sound.
+
+**What to do**
+- Behind a counter: crouch, and stay close to it. The further away you are, the more it sees over it.
+- Around a corner: keep the middle of your body behind the edge. A shoulder that sticks out does not matter.
+
 ## Zero evidence
 
 The rules are from the game files. The order is advice, based on what experienced players do. It has not been tested in matches.

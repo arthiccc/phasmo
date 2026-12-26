@@ -82,7 +82,7 @@ pub fn show(ui: &mut Ui, g: &Game, album: &mut Album, kits: &mut Kits, voices: &
             let (act, says) = kit::talk(ui);
             tiers(ui, g, kits, voices, "Spirit Box", act);
             ui.label(RichText::new(says).size(12.5));
-            voices.buttons(ui, &[(Kind::Where, "Where are you"), (Kind::Age, "How old are you")], &g.data, &g.scripts);
+            voices.buttons(ui, &[(Kind::Where, "Where are you"), (Kind::Age, "How old are you"), (Kind::Mood, "What do you want")], &g.data, &g.scripts);
         }
         Evidence::Freezing => {
             let (act, says) = kit::cold(ui);

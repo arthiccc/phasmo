@@ -795,8 +795,14 @@ impl StoreTab {
                     }
                 });
                 if item.name == "EMF Reader" {
-                    if *emf == 0 {
-                        voices.tier = tier;
+                    let before = std::mem::replace(&mut voices.tier, tier);
+                    if *emf > 0 {
+                        // It stays on one level: another tier sounds right away, and the running scene is silent.
+                        if before != tier {
+                            voices.emf(ui.ctx(), tier, *emf, &g.data, &g.scripts);
+                        }
+                        voices.hold(ui.ctx(), &g.data, &g.scripts);
+                    } else {
                         voices.along(ui.ctx(), scene + 1, kit::SCENES[scene].0, &g.data, &g.scripts);
                     }
                     ui.horizontal(|ui| {

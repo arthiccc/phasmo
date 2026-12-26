@@ -203,23 +203,23 @@ pub fn attach(items: &mut [Item], lobby: &[(String, i64)], data: &Path, scripts:
 }
 
 #[derive(Default)]
-struct Part {
+pub(crate) struct Part {
     /// The object it belongs to.
-    name: String,
-    points: Vec<V3>,
-    normals: Vec<V3>,
-    uv: Vec<[f32; 2]>,
-    faces: Vec<[u32; 3]>,
-    colour: V3,
-    skin: Option<Arc<Picture>>,
+    pub(crate) name: String,
+    pub(crate) points: Vec<V3>,
+    pub(crate) normals: Vec<V3>,
+    pub(crate) uv: Vec<[f32; 2]>,
+    pub(crate) faces: Vec<[u32; 3]>,
+    pub(crate) colour: V3,
+    pub(crate) skin: Option<Arc<Picture>>,
     /// See-through where the texture is.
-    cut: bool,
+    pub(crate) cut: bool,
     /// Shines on its own: a texture and its colour.
-    shine: Option<(Arc<Picture>, V3)>,
+    pub(crate) shine: Option<(Arc<Picture>, V3)>,
     /// It is a lamp that is off until something happens.
-    lamp: bool,
+    pub(crate) lamp: bool,
     /// How far each point is along the row of lights or the tube, from 0 to 1.
-    along: Vec<f32>,
+    pub(crate) along: Vec<f32>,
 }
 
 /// A place on a screen: its middle, and half its width and height.
@@ -261,7 +261,7 @@ const NEEDLE: &str = "Needle";
 
 /// Reads pictures and models, and keeps the files and textures it has already seen.
 pub struct Reader {
-    data: PathBuf,
+    pub(crate) data: PathBuf,
     files: HashMap<String, SerializedFile>,
     skins: HashMap<Sprite, Option<Arc<Picture>>>,
     /// The level file with the equipment, and its items by lower case name.
@@ -281,13 +281,17 @@ fn book_page(tier: usize, page: usize) -> String {
     }
 }
 
-struct Mesh {
+pub(crate) struct Mesh {
     /// First index, number of indices and the number added to each.
-    groups: Vec<(usize, usize, u32)>,
-    points: Vec<V3>,
-    normals: Vec<V3>,
-    uv: Vec<[f32; 2]>,
-    indices: Vec<u32>,
+    pub(crate) groups: Vec<(usize, usize, u32)>,
+    pub(crate) points: Vec<V3>,
+    pub(crate) normals: Vec<V3>,
+    pub(crate) uv: Vec<[f32; 2]>,
+    pub(crate) indices: Vec<u32>,
+    /// Which four bones move each point, and how much.
+    pub(crate) held: Vec<[(usize, f32); 4]>,
+    /// From the shape to each bone, row by row.
+    pub(crate) bind: Vec<[[f32; 4]; 3]>,
 }
 
 // 16 bit floats: for when u want math but worse
@@ -296,7 +300,7 @@ fn half(v: u16) -> f32 {
     sign * if e == 0 { m * 2f32.powi(-24) } else { (1.0 + m / 1024.0) * 2f32.powi(e - 15) }
 }
 
-fn mesh(data: &Path, raw: &[u8]) -> Res<Mesh> {
+pub(crate) fn mesh(data: &Path, raw: &[u8]) -> Res<Mesh> {
     let mut c = Cursor::new(raw);
     c.string()?;
     let mut groups = Vec::new();
@@ -320,7 +324,17 @@ fn mesh(data: &Path, raw: &[u8]) -> Res<Mesh> {
         c.take(12)?;
     }
     skip(&mut c, 4)?;
-    skip(&mut c, 64)?; // bind poses
+    let mut bind = Vec::new();
+    for _ in 0..c.count()? {
+        let mut m = [[0.0; 4]; 3];
+        for row in &mut m {
+            for v in row {
+                *v = c.f32()?;
+            }
+        }
+        c.take(16)?;
+        bind.push(m);
+    }
     skip(&mut c, 4)?; // bone names
     c.take(4)?;
     skip(&mut c, 24)?; // bone boxes
@@ -396,6 +410,9 @@ fn mesh(data: &Path, raw: &[u8]) -> Res<Mesh> {
                 3 => b[0] as i8 as f32 / 127.0,
                 4 => u16::from_le_bytes([b[0], b[1]]) as f32 / 65535.0,
                 5 => i16::from_le_bytes([b[0], b[1]]) as f32 / 32767.0,
+                6 | 7 => b[0] as f32,
+                8 | 9 => u16::from_le_bytes([b[0], b[1]]) as f32,
+                10 | 11 => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32,
                 _ => f32::NAN,
             }
         }).collect()).collect()
@@ -415,24 +432,29 @@ fn mesh(data: &Path, raw: &[u8]) -> Res<Mesh> {
     for g in &mut groups {
         g.0 /= step;
     }
-    Ok(Mesh { groups, points, normals, uv, indices })
+    let (much, which) = (get(12, 1), get(13, 1));
+    let held = which.iter().enumerate().map(|(i, w)| std::array::from_fn(|k| {
+        let part = much.get(i).map_or(if k == 0 { 1.0 } else { 0.0 }, |m| m.get(k).copied().unwrap_or(0.0));
+        (w.get(k).copied().unwrap_or(0.0) as usize, part)
+    })).collect();
+    Ok(Mesh { groups, points, normals, uv, indices, held, bind })
 }
 
 /// What a trophy is painted with.
 #[derive(Debug, Default, PartialEq)]
-struct Paint {
-    name: String,
-    texture: Option<(i32, i64)>,
-    colour: V3,
-    cut: bool,
+pub(crate) struct Paint {
+    pub(crate) name: String,
+    pub(crate) texture: Option<(i32, i64)>,
+    pub(crate) colour: V3,
+    pub(crate) cut: bool,
     /// What shines by itself, and in which colour.
-    shine: Option<(i32, i64)>,
+    pub(crate) shine: Option<(i32, i64)>,
     /// It is switched off as the game starts.
-    dark: bool,
-    shines: V3,
+    pub(crate) dark: bool,
+    pub(crate) shines: V3,
 }
 
-fn paint(raw: &[u8]) -> Res<Paint> {
+pub(crate) fn paint(raw: &[u8]) -> Res<Paint> {
     let mut c = Cursor::new(raw);
     let mut out = Paint { name: c.string()?, colour: [1.0; 3], shines: [1.0; 3], ..Default::default() };
     let mut lit = false;
@@ -494,14 +516,14 @@ impl Reader {
         Self { data: data.to_owned(), files: HashMap::new(), skins: HashMap::new(), kit: None }
     }
 
-    fn file(&mut self, name: &str) -> Res<&mut SerializedFile> {
+    pub(crate) fn file(&mut self, name: &str) -> Res<&mut SerializedFile> {
         if !self.files.contains_key(name) {
             self.files.insert(name.to_owned(), SerializedFile::open(&self.data.join(name))?);
         }
         Ok(self.files.get_mut(name).unwrap())
     }
 
-    fn follow(&mut self, own: &str, (file, id): (i32, i64)) -> Res<Sprite> {
+    pub(crate) fn follow(&mut self, own: &str, (file, id): (i32, i64)) -> Res<Sprite> {
         let name = if file == 0 { own.to_owned() } else { self.file(own)?.externals.get(file as usize - 1).ok_or("bad file number")?.clone() };
         Ok((name, id))
     }
@@ -573,7 +595,7 @@ impl Reader {
         crop(&p, 0, 0, 420, 420)
     }
 
-    fn skin(&mut self, key: Sprite) -> Option<Arc<Picture>> {
+    pub(crate) fn skin(&mut self, key: Sprite) -> Option<Arc<Picture>> {
         if let Some(s) = self.skins.get(&key) {
             return s.clone();
         }
@@ -1021,7 +1043,7 @@ fn front(parts: &[Part], glass: &[V3]) -> [V3; 3] {
 fn dot(a: V3, b: V3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn unit(v: V3) -> V3 {
+pub(crate) fn unit(v: V3) -> V3 {
     let n = dot(v, v).sqrt().max(1e-12);
     v.map(|x| x / n)
 }
@@ -1072,7 +1094,7 @@ impl Model {
     }
 
     /// Half the width of the picture, in the size of the model.
-    fn reach(&self, view: (f32, f32)) -> f32 {
+    pub(crate) fn reach(&self, view: (f32, f32)) -> f32 {
         self.parts.iter().flat_map(|p| &p.points).map(|p| self.seen(view, *p)).fold(self.radius * 0.35, |r, p| r.max(p[0].abs()).max(p[1].abs())) / 0.94
     }
 
@@ -1161,6 +1183,12 @@ impl Model {
                             let colour = if part.lamp { pose.lamp.unwrap_or_default() } else { *colour };
                             glow = std::array::from_fn(|i| t[i] * colour[i]);
                         }
+                        // A light that is off is darker than its paint, or the row looks full at any level.
+                        if let Some((shine, _)) = part.shine.as_ref().filter(|_| !on && !part.uv.is_empty()) {
+                            let t = sample(shine, std::array::from_fn(|k| (0..3).map(|i| w[i] * part.uv[f[i] as usize][k]).sum::<f32>()));
+                            let much = t[0].max(t[1]).max(t[2]).min(1.0);
+                            c = c.map(|v| v * (1.0 - 0.72 * much));
+                        }
                         depth[at] = z;
                         out[at] = [(c[0] * light + glow[0]).min(1.0), (c[1] * light + glow[1]).min(1.0), (c[2] * light + glow[2]).min(1.0), 1.0];
                     }
@@ -1182,6 +1210,12 @@ impl Model {
             }
         }
         Picture { size: [side, side], rgba }
+    }
+
+    /// A model that is seen along the given axes: to the right, up and away. Nothing is moved.
+    pub(crate) fn plain(parts: Vec<Part>, base: [V3; 3]) -> Self {
+        let radius = parts.iter().flat_map(|p| &p.points).map(|p| dot(*p, *p).sqrt()).fold(0.01, f32::max);
+        Self { parts, radius, view: (0.0, 0.0), base, hub: None, spots: Vec::new() }
     }
 
     pub fn textured(&self) -> bool {

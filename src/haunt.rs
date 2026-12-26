@@ -282,7 +282,7 @@ fn reach(s: &Stage, rows: &[(&str, f32, Color32)], far: f32, yes: &str, says: &s
 // blaze it (the incense) (officer)
 fn incense(s: &Stage) -> String {
     let now = (s.run(12.0) * 230.0).min(200.0);
-    for (y, name, safe, c) in [(0.3, "Spirit", 180.0, THIS), (0.68, "Other ghosts", 90.0, DIM)] {
+    for (y, name, safe, c) in [(0.3, "Spirit", 180.0, THIS), (0.68, "Others", 90.0, DIM)] {
         let row = Rect::from_min_max(s.at(0.2, y - 0.09), s.at(0.95, y + 0.09));
         s.bar(row, (now / 200.0f32).min(safe / 200.0), GREEN.gamma_multiply(0.75));
         if now > safe {

@@ -40,6 +40,8 @@ pub const ALL: &[Myth] = &[
     m(&[id::HANTU], "The ghost turned the breaker on, so it is not a Hantu.", True, "The Hantu never turns it on."),
     m(&[id::DEMON, id::THAYE, id::YOKAI, id::RAIJU, id::DAYAN, id::OBAMBO, id::ONRYO], "An early hunt is always a Demon.", False, "Yokai can hunt at 80%, Thaye at 75%, Raiju, Dayan and Obambo at 65%, and an Onryo at any sanity after its third flame."),
     m(&[id::MYLING], "A Myling is silent.", False, "You hear it, but only up to 12 m. Others up to 20 m."),
+    m(&[], "The ghost cannot see behind itself.", False, "Its sight has no limit to the sides. Only walls, closed doors and fixed furniture stop it."),
+    m(&[], "Crouching makes you harder to see in the open.", False, "It looks at the same number of points. Crouching only helps behind something."),
     m(&[], "The ghost slows down as soon as it loses sight of you.", False, "It loses only 1% per second. After a long chase it stays fast for up to a minute."),
     m(&[id::MOROI], "The Moroi curse comes from standing close to it.", False, "It comes from hearing it: Spirit Box, parabolic microphone or sound recorder. Pills take the curse away."),
     m(&[id::DEOGEN], "You can hide from a Deogen.", False, "It always knows where you are."),

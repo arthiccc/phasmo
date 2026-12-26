@@ -126,7 +126,7 @@ const HELP: [(&str, &[(&str, &str)]); 6] = [
         ("Esc", "clear the search, open or close this"),
         ("Ctrl + / Ctrl -", "bigger / smaller text"),
     ]),
-    ("Ghosts tab", &[("W / S", "pick a ghost"), ("D", "rule out the picked ghost")]),
+    ("Ghosts tab", &[("W / S", "pick a ghost"), ("D", "rule out the picked ghost, or bring it back")]),
     ("Map tab", &[("W / S", "floor up / down"), ("A / D", "what to place"), ("Shift+A / Shift+D", "tier, then on the floor")]),
     ("Speech tab", &[("W / S", "pick a line"), ("F", "microphone on / off"), ("R", "hear it")]),
     ("Team guide tab", &[("W / S", "previous / next page"), ("A / D", "how many players")]),
@@ -531,12 +531,23 @@ impl App {
         self.tab = Tab::Ghosts;
     }
 
-    /// Rules out one ghost and picks the one that takes its place.
-    fn rule_out(&mut self, g: &Game, id: i32) {
-        let ids: Vec<i32> = self.listed(g).iter().map(|x| x.id).collect();
-        if let Some(i) = ids.iter().position(|x| *x == id) {
-            self.selected = ids.get(i + 1).or_else(|| i.checked_sub(1).and_then(|i| ids.get(i))).copied();
-            self.excluded.push(id);
+    /// Strikes a ghost through, or brings it back. It keeps its place in the list.
+    // u are dead to me (reversible)
+    fn rule_out(&mut self, id: i32) {
+        match self.excluded.iter().position(|x| *x == id) {
+            Some(i) => { self.excluded.remove(i); }
+            None => self.excluded.push(id),
+        }
+    }
+
+    /// The same for the picked ghost. Then it goes on to the next one that is left.
+    fn rule_out_picked(&mut self, g: &Game, id: i32) {
+        self.rule_out(id);
+        if self.excluded.contains(&id) {
+            let ids: Vec<i32> = self.listed(g).iter().map(|x| x.id).collect();
+            let at = ids.iter().position(|x| *x == id).unwrap_or(0);
+            let left = |x: &&i32| !self.excluded.contains(x);
+            self.selected = ids[at..].iter().find(left).or_else(|| ids[..at].iter().rfind(left)).copied().or(self.selected);
         }
     }
 
@@ -617,7 +628,7 @@ impl App {
                 Key::S | Key::ArrowDown => self.pick(g, 1),
                 Key::D if self.tab == Tab::Ghosts && !self.compact => {
                     if let Some(id) = self.selected {
-                        self.rule_out(g, id);
+                        self.rule_out_picked(g, id);
                     }
                 }
                 Key::A => self.undo(),
@@ -638,7 +649,7 @@ impl App {
                 self.tab = Tab::Ghosts;
                 self.selected = Some(id);
                 // The tab itself says why a ghost that is out is not in the list.
-                let here = self.remaining(g).iter().any(|x| x.id == id);
+                let here = self.fitting(g, &self.marks).iter().any(|x| x.id == id);
                 self.search = g.ghosts.iter().find(|x| x.id == id && !here).map_or(String::new(), |x| x.name.clone());
             }
             Go::Evidence(e) => {
@@ -803,7 +814,7 @@ impl App {
             let left = {
                 let mut marks = self.marks;
                 marks[i] = Mark::Found;
-                self.fitting(g, &marks).len()
+                self.fitting(g, &marks).iter().filter(|x| !self.excluded.contains(&x.id)).count()
             };
             let mark = self.marks[i];
             let open = mark != Mark::Unknown || left > 0;
@@ -853,13 +864,15 @@ impl App {
     }
 
     fn remaining<'a>(&self, g: &'a Game) -> Vec<&'a game::Ghost> {
-        self.fitting(g, &self.marks)
+        let mut out = self.fitting(g, &self.marks);
+        out.retain(|x| !self.excluded.contains(&x.id));
+        out
     }
 
     fn fitting<'a>(&self, g: &'a Game, marks: &[Mark; 7]) -> Vec<&'a game::Ghost> {
         let shown = g.difficulties[self.difficulty].evidence;
         g.ghosts.iter()
-            .filter(|x| !self.excluded.contains(&x.id) && rules::possible(x, marks, shown))
+            .filter(|x| rules::possible(x, marks, shown))
             .filter(|x| {
                 let h = rules::hunt(x.id);
                 self.hunt_sanity.is_none_or(|s| h.unsure || s <= h.max)
@@ -976,9 +989,9 @@ impl App {
         }
     }
 
-    /// The remaining ghosts that match the search, in the chosen order.
+    /// The ghosts that match the search, in the chosen order. Those ruled out by hand stay in between.
     fn listed<'a>(&self, g: &'a Game) -> Vec<&'a game::Ghost> {
-        let mut out = self.remaining(g);
+        let mut out = self.fitting(g, &self.marks);
         match self.sort {
             Sort::Name => {}
             Sort::Speed => out.sort_by(|a, b| rules::speed(b.id).max.total_cmp(&rules::speed(a.id).max)),
@@ -1002,24 +1015,16 @@ impl App {
             }
             // Enter goes back to the list, on the best match.
             if box_.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                self.selected = self.listed(g).first().map(|x| x.id);
+                let list = self.listed(g);
+                self.selected = list.iter().find(|x| !self.excluded.contains(&x.id)).or(list.first()).map(|x| x.id);
             }
             if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo (A)")).clicked() {
                 self.undo();
             }
+            if !self.excluded.is_empty() && ui.button(format!("Bring back all {}", self.excluded.len())).clicked() {
+                self.excluded.clear();
+            }
         });
-        if !self.excluded.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.weak("Ruled out by you, click to bring back:");
-                let mut back = None;
-                for x in g.ghosts.iter().filter(|x| self.excluded.contains(&x.id)) {
-                    if ui.small_button(&x.name).clicked() {
-                        back = Some(x.id);
-                    }
-                }
-                self.excluded.retain(|id| Some(*id) != back);
-            });
-        }
         let list = self.listed(g);
         if !self.search.trim().is_empty() && !list.is_empty() {
             let meaning = self.found(g, &self.remaining(g)).meaning;
@@ -1042,7 +1047,7 @@ impl App {
             return;
         }
         // The page on the right always shows a ghost.
-        let shown = list.iter().find(|x| Some(x.id) == self.selected).unwrap_or(&list[0]);
+        let shown = list.iter().find(|x| Some(x.id) == self.selected).or_else(|| list.iter().find(|x| !self.excluded.contains(&x.id))).unwrap_or(&list[0]);
         self.selected = Some(shown.id);
         ui.add_space(4.0);
         let wide = ui.available_width() > 760.0;
@@ -1118,18 +1123,20 @@ impl App {
                 let on = self.selected == Some(x.id);
                 let v = ui.visuals();
                 let back = if on { v.selection.bg_fill } else if touch.hovered() { v.widgets.hovered.weak_bg_fill } else if n % 2 == 1 { v.faint_bg_color } else { Color32::TRANSPARENT };
-                let (plain, weak) = (if on { Color32::WHITE } else { v.text_color() }, if on { Color32::WHITE } else { v.weak_text_color() });
+                let struck = self.excluded.contains(&x.id);
+                let grey = Color32::from_gray(if on { 190 } else { 92 });
+                let (plain, weak) = if struck { (grey, grey) } else { (if on { Color32::WHITE } else { v.text_color() }, if on { Color32::WHITE } else { v.weak_text_color() }) };
                 let paint = ui.painter();
                 paint.rect_filled(row, 3.0, back);
                 let y = row.center().y;
                 let at = |dx: f32| egui::pos2(row.min.x + dx, y);
-                paint.text(at(6.0), Align2::LEFT_CENTER, &x.name, FontId::proportional(14.5), if on { Color32::WHITE } else { v.strong_text_color() });
+                paint.text(at(6.0), Align2::LEFT_CENTER, &x.name, FontId::proportional(14.5), if struck { grey } else if on { Color32::WHITE } else { v.strong_text_color() });
                 for (i, e) in x.evidence.into_iter().enumerate() {
                     let (name, c) = chip(e);
                     let found = self.marks[e as usize - 1] == Mark::Found;
                     let gone = self.marks[e as usize - 1] == Mark::RuledOut;
                     let area = egui::Rect::from_center_size(at(CHIPS + CHIP * (i as f32 + 0.5)), Vec2::new(CHIP - 4.0, ROW - 5.0));
-                    let (fill, ink) = if found { (c, Color32::BLACK) } else if gone { (Color32::from_gray(38), Color32::from_gray(110)) } else { (Color32::from_gray(34), c) };
+                    let (fill, ink) = if struck { (Color32::from_gray(30), grey) } else if found { (c, Color32::BLACK) } else if gone { (Color32::from_gray(38), Color32::from_gray(110)) } else { (Color32::from_gray(34), c) };
                     paint.rect_filled(area, 3.0, fill);
                     paint.text(area.center(), Align2::CENTER_CENTER, name, FontId::proportional(11.5), ink);
                 }
@@ -1148,6 +1155,9 @@ impl App {
                     let area = row.with_min_x(row.min.x + tell_at);
                     paint.with_clip_rect(area.intersect(paint.clip_rect())).text(at(tell_at + 6.0), Align2::LEFT_CENTER, plain::tell(x.id), FontId::proportional(13.5), plain);
                 }
+                if struck {
+                    paint.line_segment([at(3.0), egui::pos2(row.max.x - 3.0, y)], egui::Stroke::new(1.5, if on { Color32::WHITE } else { Color32::from_gray(125) }));
+                }
                 if touch.clicked() {
                     self.selected = Some(x.id);
                 }
@@ -1160,10 +1170,10 @@ impl App {
                 touch.on_hover_text(plain::tell(x.id));
             }
             ui.add_space(4.0);
-            ui.weak("right click a ghost to rule it out");
+            ui.weak("right click a ghost to rule it out, and again to bring it back");
         });
         if let Some(id) = out {
-            self.rule_out(g, id);
+            self.rule_out(id);
         }
     }
 
@@ -1172,8 +1182,8 @@ impl App {
     fn page(&mut self, ui: &mut Ui, g: &Game, x: &game::Ghost, all: bool) {
         ui.horizontal(|ui| {
             ui.label(RichText::new(&x.name).strong().size(24.0));
-            if ui.button("Rule out (D)").clicked() {
-                self.rule_out(g, x.id);
+            if ui.button(if self.excluded.contains(&x.id) { "Bring back (D)" } else { "Rule out (D)" }).clicked() {
+                self.rule_out_picked(g, x.id);
             }
             // These open on top, so the page stays where it is.
             ui.menu_button("All numbers", |ui| {

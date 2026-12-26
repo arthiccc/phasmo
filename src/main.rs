@@ -3,6 +3,7 @@
 mod app;
 mod art;
 mod ask;
+mod body;
 mod clue;
 mod collect;
 mod demo;
@@ -25,6 +26,7 @@ mod place;
 mod plain;
 mod rules;
 mod sound;
+mod sight;
 mod speech;
 mod tally;
 mod tabs;
@@ -47,6 +49,9 @@ fn main() -> eframe::Result {
             }
             return Ok(());
         }
+    }
+    if args.len() == 2 {
+        talk_back();
     }
     if let [cmd, dir] = &args[..] {
         if cmd == "check" {
@@ -73,6 +78,26 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("phasmo", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+}
+
+/// A program with a window has no text output on Windows. This borrows the command line it was started from.
+// hello? is this thing on
+fn talk_back() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetStdHandle(which: u32) -> isize;
+            fn AttachConsole(process: u32) -> i32;
+        }
+        const OUTPUT: u32 = -11i32 as u32;
+        // SAFETY: plain calls without pointers. Output that goes to a file is left alone.
+        unsafe {
+            if matches!(GetStdHandle(OUTPUT), 0 | -1) {
+                AttachConsole(u32::MAX);
+            }
+        }
+    }
 }
 
 /// The logo for the title bar and the taskbar. The simple version, since it is shown small.
@@ -117,6 +142,19 @@ fn check(dir: &Path) {
                 Err(e) => println!("{item} {}: failed: {e}", tier + 1),
             }
         }
+    }
+    match reader.body(&g.scripts) {
+        Ok(b) => {
+            println!("player: {} corners, {}, crouch {} {:?}", b.models[0][0].corners(), if b.models[0][0].textured() { "painted" } else { "no texture" }, if b.crouch_known { "read" } else { "not found" }, b.shapes);
+            if let Some(dir) = std::env::var_os("PHASMO_KIT") {
+                for (n, m) in b.models.iter().flatten().enumerate() {
+                    let _ = std::fs::write(Path::new(&dir).join(format!("body{n}.rgba")), m.draw_as((0.0, 0.0), 500, art::Pose::default()).rgba);
+                }
+                let _ = std::fs::write(Path::new(&dir).join("body4.rgba"), b.models[1][0].draw_as((0.6, 0.15), 500, art::Pose::default()).rgba);
+                let _ = std::fs::write(Path::new(&dir).join("body5.rgba"), b.models[0][0].draw_as((0.6, 0.15), 500, art::Pose::default()).rgba);
+            }
+        }
+        Err(e) => println!("player: failed: {e}"),
     }
     voice::check(&g.data, &g.scripts);
     photo::check(&g.data);
