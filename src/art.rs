@@ -202,7 +202,10 @@ pub fn attach(items: &mut [Item], lobby: &[(String, i64)], data: &Path, scripts:
     Ok(())
 }
 
+#[derive(Default)]
 struct Part {
+    /// The object it belongs to.
+    name: String,
     points: Vec<V3>,
     normals: Vec<V3>,
     uv: Vec<[f32; 2]>,
@@ -211,6 +214,32 @@ struct Part {
     skin: Option<Arc<Picture>>,
     /// See-through where the texture is.
     cut: bool,
+    /// Shines on its own: a texture and its colour.
+    shine: Option<(Arc<Picture>, V3)>,
+    /// It is a lamp that is off until something happens.
+    lamp: bool,
+    /// How far each point is along the row of lights or the tube, from 0 to 1.
+    along: Vec<f32>,
+}
+
+/// A place on a screen: its middle, and half its width and height.
+#[derive(Clone, Debug)]
+pub struct Spot {
+    pub name: String,
+    mid: V3,
+    right: V3,
+    up: V3,
+}
+
+/// What moves or shines right now.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pose {
+    /// Where the needle points, in degrees.
+    pub needle: Option<f32>,
+    /// How much of the row of lights is on, or of the tube is full.
+    pub part: Option<f32>,
+    /// The colour of the lamps that are on.
+    pub lamp: Option<V3>,
 }
 
 /// An object from the lobby, centred on zero.
@@ -220,13 +249,23 @@ pub struct Model {
     radius: f32,
     /// The angle that shows its front.
     pub view: (f32, f32),
+    /// To the right, up and away, seen from the front.
+    base: [V3; 3],
+    /// What the needle turns around: place, axis, and where it points as it is.
+    hub: Option<(V3, V3, f32)>,
+    pub spots: Vec<Spot>,
 }
+
+const PLAIN: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+const NEEDLE: &str = "Needle";
 
 /// Reads pictures and models, and keeps the files and textures it has already seen.
 pub struct Reader {
     data: PathBuf,
     files: HashMap<String, SerializedFile>,
     skins: HashMap<Sprite, Option<Arc<Picture>>>,
+    /// The level file with the equipment, and its items by lower case name.
+    kit: Option<(String, HashMap<String, i64>)>,
 }
 
 /// The open shape of each writing book, and how many different pages the ghost can write.
@@ -386,15 +425,21 @@ struct Paint {
     texture: Option<(i32, i64)>,
     colour: V3,
     cut: bool,
+    /// What shines by itself, and in which colour.
+    shine: Option<(i32, i64)>,
+    /// It is switched off as the game starts.
+    dark: bool,
+    shines: V3,
 }
 
 fn paint(raw: &[u8]) -> Res<Paint> {
     let mut c = Cursor::new(raw);
-    let mut out = Paint { name: c.string()?, colour: [1.0; 3], ..Default::default() };
+    let mut out = Paint { name: c.string()?, colour: [1.0; 3], shines: [1.0; 3], ..Default::default() };
+    let mut lit = false;
     c.ptr()?; // shader
     for _ in 0..2 {
         for _ in 0..c.count()? {
-            c.string()?; // keywords
+            lit |= c.string()? == "_EMISSION"; // keywords
         }
     }
     c.take(4 + 4 + 4)?; // light flags, two switches, queue
@@ -410,6 +455,10 @@ fn paint(raw: &[u8]) -> Res<Paint> {
         let p = c.ptr()?;
         c.take(16)?;
         let rank = match name.as_str() { "_BaseMap" => 3, "_Albedo" => 2, "_MainTex" => 1, _ => 0 };
+        // The first is the engine's own, which only counts when it is switched on. The other is the EMF Reader's.
+        if p.1 != 0 && (name == "_EmissionMap" || name == "_Emission") {
+            (out.shine, out.dark) = (Some(p), name == "_EmissionMap" && !lit);
+        }
         if p.1 != 0 && rank > best {
             (best, out.texture) = (rank, Some(p));
         }
@@ -427,6 +476,9 @@ fn paint(raw: &[u8]) -> Res<Paint> {
         let name = c.string()?;
         let v = vec3(&mut c)?;
         c.f32()?;
+        if name == "_EmissionColor" {
+            out.shines = v.map(|v| v.clamp(0.0, 1.0));
+        }
         if name == "_BaseColor" {
             out.colour = v.map(|v| v.clamp(0.0, 1.0));
         }
@@ -439,7 +491,7 @@ type Steps = Vec<([f32; 4], V3, V3)>;
 
 impl Reader {
     pub fn new(data: &Path) -> Self {
-        Self { data: data.to_owned(), files: HashMap::new(), skins: HashMap::new() }
+        Self { data: data.to_owned(), files: HashMap::new(), skins: HashMap::new(), kit: None }
     }
 
     fn file(&mut self, name: &str) -> Res<&mut SerializedFile> {
@@ -516,8 +568,8 @@ impl Reader {
         let faces = mesh.groups.iter().flat_map(|(first, count, base)| mesh.indices.get(*first..first + count).unwrap_or_default().chunks_exact(3).map(move |t| [t[0] + base, t[1] + base, t[2] + base]))
             .filter(|t| t.iter().all(|i| (*i as usize) < points.len())).collect();
         let normals = mesh.normals.iter().map(|n| unit(view(n))).collect();
-        let part = Part { points, normals, uv: mesh.uv, faces, colour: [1.0; 3], skin: Some(skin), cut: false };
-        let p = Model { parts: vec![part], radius, view: (0.0, 0.0) }.draw((0.0, 0.0), 420);
+        let part = Part { points, normals, uv: mesh.uv, faces, colour: [1.0; 3], skin: Some(skin), ..Default::default() };
+        let p = Model { parts: vec![part], radius, view: (0.0, 0.0), base: PLAIN, hub: None, spots: Vec::new() }.draw((0.0, 0.0), 420);
         crop(&p, 0, 0, 420, 420)
     }
 
@@ -540,8 +592,10 @@ impl Reader {
 
     /// Adds what can be seen of an object and everything under it.
     // turtles all the way down
-    fn gather(&mut self, object: i64, above: &Steps, depth: u32, parts: &mut Vec<Part>) -> Res<()> {
-        let f = self.file(LOBBY)?;
+    fn gather(&mut self, own: &str, object: i64, above: &Steps, depth: u32, parts: &mut Vec<Part>) -> Res<()> {
+        // Equipment in a level comes with outlines and spare models that are switched off.
+        let kit = own != LOBBY;
+        let f = self.file(own)?;
         let raw = f.raw(object)?;
         let mut c = Cursor::new(&raw);
         let components = ptrs(&mut c)?;
@@ -549,7 +603,7 @@ impl Reader {
         let name = c.string()?;
         // What the player does not have yet is switched off one step below the top.
         let on = raw.last() == Some(&1);
-        if !on && depth > 1 || name.contains("LOD1") || name.contains("LOD2") {
+        if !on && depth > if kit { 0 } else { 1 } || name.contains("LOD1") || name.contains("LOD2") || kit && (name.contains("Canvas") || name.starts_with("Helper")) {
             return Ok(());
         }
         let (mut shape, mut paints, mut place, mut below) = (None, Vec::new(), None, Vec::new());
@@ -564,6 +618,9 @@ impl Reader {
             match class {
                 MESH_FILTER => shape = Some(c.ptr()?),
                 MESH_RENDERER => {
+                    if kit && raw.get(12) == Some(&0) {
+                        continue;
+                    }
                     c.take(60)?;
                     paints = ptrs(&mut c)?;
                 }
@@ -578,21 +635,22 @@ impl Reader {
         steps.extend(above.iter().copied());
         if let Some(shape) = shape.filter(|s| s.1 != 0 && !paints.is_empty()) {
             // Flames and glow use shapes built into the engine, which are not in the game's files.
-            if let Err(e) = self.part(shape, &paints, &steps, name.starts_with("Tarot_Card"), parts) {
+            if let Err(e) = self.part(own, &name, shape, &paints, &steps, parts) {
                 if std::env::var_os("PHASMO_MARKERS").is_some() {
                     eprintln!("{name}: {e}");
                 }
             }
         }
         for (_, t) in below {
-            let raw = self.file(LOBBY)?.raw(t)?;
-            self.gather(Cursor::new(&raw).ptr()?.1, &steps, depth + 1, parts)?;
+            let raw = self.file(own)?.raw(t)?;
+            self.gather(own, Cursor::new(&raw).ptr()?.1, &steps, depth + 1, parts)?;
         }
         Ok(())
     }
 
-    fn part(&mut self, shape: (i32, i64), paints: &[(i32, i64)], steps: &Steps, card: bool, parts: &mut Vec<Part>) -> Res<()> {
-        let (name, id) = self.follow(LOBBY, shape)?;
+    fn part(&mut self, level: &str, object: &str, shape: (i32, i64), paints: &[(i32, i64)], steps: &Steps, parts: &mut Vec<Part>) -> Res<()> {
+        let (card, kit) = (object.starts_with("Tarot_Card"), level != LOBBY);
+        let (name, id) = self.follow(level, shape)?;
         let raw = self.file(&name)?.raw(id)?;
         let mesh = mesh(&self.data, &raw)?;
         let world = |mut p: V3, whole: bool| {
@@ -609,7 +667,7 @@ impl Reader {
         let normals: Vec<V3> = mesh.normals.iter().map(|p| unit(world(*p, false))).collect();
         for (n, (first, count, base)) in mesh.groups.iter().enumerate() {
             let Some(p) = paints.get(n) else { continue };
-            let (file, id) = self.follow(LOBBY, *p)?;
+            let (file, id) = self.follow(level, *p)?;
             let raw = self.file(&file)?.raw(id)?;
             let mut p = paint(&raw)?;
             let own = file.clone();
@@ -619,7 +677,8 @@ impl Reader {
                     p = real;
                 }
             }
-            if p.texture.is_none() && ["noise", "liqu", "flame", "fire", "glow", "ice"].iter().any(|w| p.name.to_lowercase().contains(w)) {
+            let liquid = kit && object == "Thermo Liquid";
+            if !liquid && p.texture.is_none() && ["noise", "liqu", "flame", "fire", "glow", "ice"].iter().any(|w| p.name.to_lowercase().contains(w)) {
                 continue;
             }
             let skin = match p.texture {
@@ -631,7 +690,18 @@ impl Reader {
             };
             let faces = mesh.indices.get(*first..first + count).ok_or("the model is cut short")?.chunks_exact(3)
                 .map(|t| [t[0] + base, t[1] + base, t[2] + base]).filter(|t| t.iter().all(|i| (*i as usize) < points.len())).collect();
-            parts.push(Part { points: points.clone(), normals: normals.clone(), uv: mesh.uv.clone(), faces, colour: p.colour, skin, cut: p.cut });
+            let mut part = Part { name: object.to_owned(), points: points.clone(), normals: normals.clone(), uv: mesh.uv.clone(), faces, colour: p.colour, skin, cut: p.cut, ..Default::default() };
+            if let Some(t) = p.shine.filter(|_| kit) {
+                let key = self.follow(&own, t)?;
+                part.shine = self.skin(key).map(|s| (s, p.shines));
+                part.lamp = p.dark || object.to_lowercase().starts_with("spirit");
+                part.along = row(&mesh.points, &part);
+            }
+            if liquid {
+                (part.colour, part.skin) = ([0.85, 0.06, 0.05], None);
+                part.along = tube(&mesh.points);
+            }
+            parts.push(part);
         }
         Ok(())
     }
@@ -674,23 +744,8 @@ impl Reader {
             first = false;
         }
         let mut parts = Vec::new();
-        self.gather(object, &above, 0, &mut parts)?;
-        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-        for p in parts.iter().flat_map(|p| &p.points) {
-            for i in 0..3 {
-                low[i] = low[i].min(p[i]);
-                high[i] = high[i].max(p[i]);
-            }
-        }
-        let mid: V3 = std::array::from_fn(|i| (low[i] + high[i]) / 2.0);
-        let mut radius = 0f32;
-        for p in parts.iter_mut().flat_map(|p| &mut p.points) {
-            *p = std::array::from_fn(|i| p[i] - mid[i]);
-            radius = radius.max(dot(*p, *p).sqrt());
-        }
-        if radius <= 0.0 {
-            return Err("the model could not be read".into());
-        }
+        self.gather(LOBBY, object, &above, 0, &mut parts)?;
+        let (_, radius) = centre(&mut parts)?;
         // Seen a little from the side and from above. Cards lie flat.
         let view = if self.name(object)?.starts_with("Tarot_Card") {
             (0.0, 1.5)
@@ -699,8 +754,268 @@ impl Reader {
         } else {
             (0.45, 0.3)
         };
-        Ok(Model { parts, radius, view })
+        Ok(Model { parts, radius, view, base: PLAIN, hub: None, spots: Vec::new() })
     }
+}
+
+/// Moves the middle of all parts to zero. Returns where it was, and the distance to the furthest point.
+fn centre(parts: &mut [Part]) -> Res<(V3, f32)> {
+    let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in parts.iter().flat_map(|p| &p.points) {
+        for i in 0..3 {
+            low[i] = low[i].min(p[i]);
+            high[i] = high[i].max(p[i]);
+        }
+    }
+    let mid: V3 = std::array::from_fn(|i| (low[i] + high[i]) / 2.0);
+    let mut radius = 0f32;
+    for p in parts.iter_mut().flat_map(|p| &mut p.points) {
+        *p = std::array::from_fn(|i| p[i] - mid[i]);
+        radius = radius.max(dot(*p, *p).sqrt());
+    }
+    if radius <= 0.0 {
+        return Err("the model could not be read".into());
+    }
+    Ok((mid, radius))
+}
+
+/// Low and high end on each axis.
+fn ends<'a>(points: impl Iterator<Item = &'a V3>) -> [(f32, f32); 3] {
+    points.fold([(f32::MAX, f32::MIN); 3], |e, p| std::array::from_fn(|i| (e[i].0.min(p[i]), e[i].1.max(p[i]))))
+}
+
+/// Finds the row of lights on a part: how far along it every point is, from the green end to the red one.
+// played the ghost hunting game. ended up hunting for 5 leds in a texture
+fn row(own: &[V3], part: &Part) -> Vec<f32> {
+    let Some((shine, _)) = &part.shine else { return Vec::new() };
+    if part.uv.len() != own.len() {
+        return Vec::new();
+    }
+    // Points on the shape that shine, with how red they are.
+    let mut seen: Vec<(V3, f32)> = Vec::new();
+    for f in &part.faces {
+        for a in 0..5 {
+            for b in 0..5 - a {
+                let w = [a as f32 / 4.0, b as f32 / 4.0, (4 - a - b) as f32 / 4.0];
+                let mix = |k: usize| (0..3).map(|i| w[i] * part.uv[f[i] as usize][k]).sum::<f32>();
+                let uv = [mix(0), mix(1)];
+                let c = sample(shine, uv);
+                if c[0].max(c[1]).max(c[2]) > 0.3 {
+                    let own_colour = part.skin.as_ref().map_or(c, |s| sample(s, uv));
+                    let red = (c[0] - c[1]) + 0.5 * (own_colour[0] - own_colour[1]);
+                    seen.push((std::array::from_fn(|k| (0..3).map(|i| w[i] * own[f[i] as usize][k]).sum()), red));
+                }
+            }
+        }
+    }
+    if seen.is_empty() {
+        return Vec::new();
+    }
+    let e = ends(seen.iter().map(|s| &s.0));
+    let axis = (0..3).max_by(|a, b| (e[*a].1 - e[*a].0).total_cmp(&(e[*b].1 - e[*b].0))).unwrap();
+    let (low, long) = (e[axis].0, (e[axis].1 - e[axis].0).max(1e-6));
+    let n = seen.len() as f32;
+    let (x, r) = seen.iter().fold((0.0, 0.0), |s, p| (s.0 + p.0[axis] / n, s.1 + p.1 / n));
+    let red_up = seen.iter().map(|p| (p.0[axis] - x) * (p.1 - r)).sum::<f32>() >= 0.0;
+    own.iter().map(|p| { let v = (p[axis] - low) / long; if red_up { v } else { 1.0 - v } }).collect()
+}
+
+/// How far up a tube every point is. The bulb is the wide end, at the bottom.
+fn tube(own: &[V3]) -> Vec<f32> {
+    let e = ends(own.iter());
+    let axis = (0..3).max_by(|a, b| (e[*a].1 - e[*a].0).total_cmp(&(e[*b].1 - e[*b].0))).unwrap();
+    let up = |p: &V3| (p[axis] - e[axis].0) / (e[axis].1 - e[axis].0).max(1e-6);
+    let wide = |bottom: bool| { let e = ends(own.iter().filter(|p| if bottom { up(p) < 0.15 } else { up(p) > 0.85 })); (0..3).filter(|i| *i != axis).map(|i| e[i].1 - e[i].0).sum::<f32>() };
+    let turned = wide(false) > wide(true);
+    own.iter().map(|p| if turned { 1.0 - up(p) } else { up(p) }).collect()
+}
+
+/// The level that holds every item in the truck. It is looked for if a game update moves it.
+const KIT: usize = 14;
+
+impl Reader {
+    fn kit_item(&mut self, want: &str) -> Res<(String, i64)> {
+        if self.kit.is_none() {
+            for n in std::iter::once(KIT).chain(3..63) {
+                let name = format!("level{n}");
+                let Ok(f) = self.file(&name) else { continue };
+                f.load()?;
+                let ids: Vec<i64> = f.objects.iter().filter(|o| o.class_id == 1).map(|o| o.path_id).collect();
+                let mut found = HashMap::new();
+                for id in ids {
+                    let raw = f.raw(id)?;
+                    let mut c = Cursor::new(&raw);
+                    let parts = ptrs(&mut c)?;
+                    c.i32()?;
+                    let name = c.string()?.trim().to_lowercase();
+                    // Copies are numbered: "Igniter I.4".
+                    let name = name.split_once('.').map_or(name.as_str(), |n| n.0).to_owned();
+                    // Items can fall, so they have a body.
+                    if (name.ends_with('i') || name == "head mounted camera") && parts.iter().any(|p| f.find(p.1).is_some_and(|o| o.class_id == 54)) {
+                        found.entry(name).or_insert(id);
+                    }
+                }
+                if found.contains_key("emf reader ii") {
+                    self.kit = Some((name, found));
+                    break;
+                }
+                self.files.remove(&name);
+            }
+        }
+        let (level, items) = self.kit.as_ref().ok_or("no level with the equipment")?;
+        Ok((level.clone(), *items.get(want).ok_or_else(|| format!("{want} is not in {level}"))?))
+    }
+
+    /// The model of an item as it is held in the game. `tier` counts from 0.
+    pub fn kit(&mut self, item: &str, tier: usize) -> Res<Model> {
+        let name = match item {
+            "Spirit Box" => "spiritbox",
+            "D.O.T.S. Projector" => "dots",
+            "Ghost Writing Book" => "ghost writing",
+            "Head Gear" => "head mounted",
+            "Incense" => "repellent",
+            "Dowsing Rods" => "dowsing_rods",
+            other => other,
+        };
+        let want = format!("{} {}", name.to_lowercase(), ["i", "ii", "iii"][tier.min(2)]);
+        let (level, id) = self.kit_item(if want == "head mounted i" { "head mounted camera" } else { &want })?;
+        let (mut parts, mut spots, mut hub, mut frame) = (Vec::new(), Vec::new(), None, None);
+        for child in self.below(&level, id)? {
+            self.gather(&level, child, &Steps::new(), 1, &mut parts)?;
+            self.marks(&level, child, &Steps::new(), None, &mut spots, &mut hub, &mut frame)?;
+        }
+        // Glass would hide the needle, the scale and the tube.
+        let glass: Vec<V3> = parts.iter().filter(|p| p.name.contains("Glass")).flat_map(|p| p.points.iter().copied()).collect();
+        if parts.iter().any(|p| !p.name.contains("Glass")) {
+            parts.retain(|p| !p.name.contains("Glass"));
+        }
+        let (mid, radius) = centre(&mut parts)?;
+        for s in &mut spots {
+            s.mid = std::array::from_fn(|i| s.mid[i] - mid[i]);
+        }
+        if let Some((at, ..)) = &mut hub {
+            *at = std::array::from_fn(|i| at[i] - mid[i]);
+        }
+        // Without its lights it would never react.
+        if item == "EMF Reader" && tier == 1 && parts.iter().all(|p| p.along.is_empty()) {
+            return Err("its lights were not found".into());
+        }
+        let base = match frame {
+            Some(b) => b,
+            None => front(&parts, &glass.iter().map(|p| std::array::from_fn(|i| p[i] - mid[i])).collect::<Vec<_>>()),
+        };
+        Ok(Model { parts, radius, view: (0.22, 0.12), base, hub, spots })
+    }
+
+    fn below(&mut self, level: &str, object: i64) -> Res<Vec<i64>> {
+        let f = self.file(level)?;
+        let raw = f.raw(object)?;
+        let place = ptrs(&mut Cursor::new(&raw))?.into_iter().map(|p| p.1).find(|id| f.find(*id).is_some_and(|o| o.class_id == TRANSFORM || o.class_id == RECT_TRANSFORM)).ok_or("an object without a place")?;
+        let raw = f.raw(place)?;
+        let mut c = Cursor::new(&raw);
+        c.take(12 + 40)?;
+        ptrs(&mut c)?.into_iter().map(|t| Ok(Cursor::new(&f.raw(t.1)?).ptr()?.1)).collect()
+    }
+
+    /// Finds what is on the screen and what the needle turns around. `around` is the size and pivot of the screen part above.
+    #[allow(clippy::too_many_arguments)]
+    fn marks(&mut self, level: &str, object: i64, above: &Steps, around: Option<([f32; 2], [f32; 2], String)>, spots: &mut Vec<Spot>, hub: &mut Option<(V3, V3, f32)>, frame: &mut Option<[V3; 3]>) -> Res<()> {
+        let f = self.file(level)?;
+        let raw = f.raw(object)?;
+        let mut c = Cursor::new(&raw);
+        let components = ptrs(&mut c)?;
+        c.i32()?;
+        let name = c.string()?;
+        // The empty digits behind the real ones, and the menus for questions.
+        if name == "Background" || name.ends_with("Shadow") || name.contains("Answers") || name.starts_with("Helper") {
+            return Ok(());
+        }
+        let Some((place, rect)) = components.iter().find_map(|p| f.find(p.1).filter(|o| [TRANSFORM, RECT_TRANSFORM].contains(&o.class_id)).map(|o| (o.path_id, o.class_id == RECT_TRANSFORM))) else { return Ok(()) };
+        let raw = f.raw(place)?;
+        let mut c = Cursor::new(&raw);
+        c.ptr()?;
+        let turn = [c.f32()?, c.f32()?, c.f32()?, c.f32()?];
+        let (mut at, scale) = (vec3(&mut c)?, vec3(&mut c)?);
+        let below = ptrs(&mut c)?;
+        c.ptr()?;
+        let mut size = None;
+        if rect {
+            let mut v = [0f32; 10];
+            for x in &mut v {
+                *x = c.f32()?;
+            }
+            let (big, pivot, path) = around.unwrap_or(([0.0; 2], [0.0; 2], String::new()));
+            let own: [f32; 2] = std::array::from_fn(|i| big[i] * (v[2 + i] - v[i]) + v[6 + i]);
+            for i in 0..2 {
+                at[i] = big[i] * (v[i] + (v[2 + i] - v[i]) * v[8 + i] - pivot[i]) + v[4 + i];
+            }
+            let path = if path.is_empty() { name.clone() } else { format!("{path}/{name}") };
+            size = Some((own, [v[8], v[9]], path));
+        }
+        let mut steps = vec![(turn, at, scale)];
+        steps.extend(above.iter().copied());
+        let world = |p: V3, whole: bool| steps.iter().fold(p, |p, (turn, place, scale)| {
+            let p = rotate(*turn, if whole { std::array::from_fn(|i| p[i] * scale[i]) } else { p });
+            if whole { std::array::from_fn(|i| p[i] + place[i]) } else { p }
+        });
+        if let Some((own, pivot, path)) = &size {
+            let spot = |x: f32, y: f32| world([own[0] * (x - pivot[0]), own[1] * (y - pivot[1]), 0.0], true);
+            let mid = spot(0.5, 0.5);
+            let half = |p: V3| -> V3 { std::array::from_fn(|i| p[i] - mid[i]) };
+            if !spots.iter().any(|s| s.name == *path) {
+                spots.push(Spot { name: path.clone(), mid, right: half(spot(1.0, 0.5)), up: half(spot(0.5, 1.0)) });
+            }
+            if path == "Canvas" {
+                *frame = Some([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|a| world(a, false)));
+            }
+        }
+        if name == NEEDLE {
+            // Only ever turned around this one axis.
+            let now = 2.0 * turn[2].atan2(turn[3]).to_degrees();
+            *hub = Some((world([0.0; 3], true), unit(world([0.0, 0.0, 1.0], false)), now));
+            // The scale is on the far side of its axis, so the front is seen from there.
+            let still = |a: V3| above.iter().fold(a, |p, s| rotate(s.0, p));
+            *frame = Some([still([-1.0, 0.0, 0.0]), still([0.0, 1.0, 0.0]), still([0.0, 0.0, -1.0])]);
+        }
+        for (_, t) in below {
+            let raw = self.file(level)?.raw(t)?;
+            self.marks(level, Cursor::new(&raw).ptr()?.1, &steps, size.clone(), spots, hub, frame)?;
+        }
+        Ok(())
+    }
+}
+
+/// Guesses the front of an item without a screen: where it shines, else where its glass is, else its widest side.
+fn front(parts: &[Part], glass: &[V3]) -> [V3; 3] {
+    let e = ends(parts.iter().flat_map(|p| &p.points));
+    let long = |i: usize| e[i].1 - e[i].0;
+    let mut toward = [0f32; 3];
+    for p in parts.iter().filter(|p| p.along.len() == p.points.len()) {
+        if let Some((shine, _)) = &p.shine {
+            for (uv, n) in p.uv.iter().zip(&p.normals) {
+                let c = sample(shine, *uv);
+                if c[0].max(c[1]).max(c[2]) > 0.3 {
+                    toward = std::array::from_fn(|i| toward[i] + n[i]);
+                }
+            }
+        }
+    }
+    let thin = (0..3).min_by(|a, b| long(*a).total_cmp(&long(*b))).unwrap();
+    if dot(toward, toward) < 1e-3 {
+        toward = [0.0; 3];
+        let at = if glass.is_empty() { 0.0 } else { glass.iter().map(|p| p[thin]).sum::<f32>() / glass.len() as f32 };
+        toward[thin] = if at < 0.0 || glass.is_empty() && thin == 2 { -1.0 } else { 1.0 };
+    }
+    // Straight along one axis, and the longer of the other two stands up.
+    let axis = (0..3).max_by(|a, b| toward[*a].abs().total_cmp(&toward[*b].abs())).unwrap();
+    let mut away = [0.0; 3];
+    away[axis] = -toward[axis].signum();
+    let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+    let tall = if long(a) > long(b) * 1.15 { a } else if long(b) > long(a) * 1.15 { b } else if axis == 1 { 2 } else { 1 };
+    let mut up = [0.0; 3];
+    up[tall] = 1.0;
+    let right = [up[1] * away[2] - up[2] * away[1], up[2] * away[0] - up[0] * away[2], up[0] * away[1] - up[1] * away[0]];
+    [right, up, away]
 }
 
 fn dot(a: V3, b: V3) -> f32 {
@@ -732,19 +1047,61 @@ fn crop(p: &Picture, x: usize, y: usize, w: usize, h: usize) -> Res<Picture> {
 
 impl Model {
     /// Draws the model seen from `yaw` and `pitch` (radians) on a see-through square.
-    pub fn draw(&self, (yaw, pitch): (f32, f32), side: usize) -> Picture {
-        const FINE: usize = 2;
-        let n = side * FINE;
+    pub fn draw(&self, view: (f32, f32), side: usize) -> Picture {
+        self.draw_as(view, side, Pose::default())
+    }
+
+    /// Where a point ends up: to the right, up and away from the viewer.
+    fn seen(&self, (yaw, pitch): (f32, f32), p: V3) -> V3 {
+        let p = self.base.map(|a| dot(a, p));
         let (sy, cy) = yaw.sin_cos();
         let (sp, cp) = pitch.sin_cos();
-        let turn = |p: V3| -> V3 {
-            let (x, z) = (p[0] * cy + p[2] * sy, p[2] * cy - p[0] * sy);
-            [x, p[1] * cp + z * sp, z * cp - p[1] * sp]
+        let (x, z) = (p[0] * cy + p[2] * sy, p[2] * cy - p[0] * sy);
+        [x, p[1] * cp + z * sp, z * cp - p[1] * sp]
+    }
+
+    /// From where the needle turns to its tip, from -1 to 1 in the picture.
+    pub fn needle(&self, view: (f32, f32), to: f32) -> Option<[[f32; 2]; 2]> {
+        let (at, axis, now) = self.hub?;
+        let far = |p: &V3| dot(std::array::from_fn(|i| p[i] - at[i]), std::array::from_fn(|i| p[i] - at[i]));
+        let tip = self.parts.iter().filter(|p| p.name == NEEDLE).flat_map(|p| &p.points).max_by(|a, b| far(a).total_cmp(&far(b)))?;
+        let (sin, cos) = ((to - now).to_radians() / 2.0).sin_cos();
+        let tip = rotate([axis[0] * sin, axis[1] * sin, axis[2] * sin, cos], std::array::from_fn(|i| tip[i] - at[i]));
+        let reach = self.reach(view);
+        Some([at, std::array::from_fn(|i| tip[i] + at[i])].map(|p| { let p = self.seen(view, p); [p[0] / reach, -p[1] / reach] }))
+    }
+
+    /// Half the width of the picture, in the size of the model.
+    fn reach(&self, view: (f32, f32)) -> f32 {
+        self.parts.iter().flat_map(|p| &p.points).map(|p| self.seen(view, *p)).fold(self.radius * 0.35, |r, p| r.max(p[0].abs()).max(p[1].abs())) / 0.94
+    }
+
+    /// The corners of a place on the screen, from -1 to 1 in the picture, starting at the top left.
+    pub fn corners_of(&self, view: (f32, f32), spot: &Spot) -> [[f32; 2]; 4] {
+        let reach = self.reach(view);
+        [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)].map(|(x, y)| {
+            let p = self.seen(view, std::array::from_fn(|i| spot.mid[i] + x * spot.right[i] + y * spot.up[i]));
+            [p[0] / reach, -p[1] / reach]
+        })
+    }
+
+    pub fn draw_as(&self, view: (f32, f32), side: usize, pose: Pose) -> Picture {
+        const FINE: usize = 2;
+        let n = side * FINE;
+        let turn = |p: V3| self.seen(view, p);
+        // The needle turns around its own axis, everything else stays.
+        let spin = self.hub.zip(pose.needle).map(|((at, axis, now), to)| {
+            let (sin, cos) = ((to - now).to_radians() / 2.0).sin_cos();
+            (at, [axis[0] * sin, axis[1] * sin, axis[2] * sin, cos])
+        });
+        let moved = |part: &Part, p: V3, place: bool| match spin.filter(|_| part.name == NEEDLE) {
+            Some((at, q)) if place => { let p = rotate(q, std::array::from_fn(|i| p[i] - at[i])); std::array::from_fn(|i| p[i] + at[i]) }
+            Some((_, q)) => rotate(q, p),
+            None => p,
         };
         // Fits the picture, not the ball around the model, so long thin things are not tiny.
-        let seen: Vec<Vec<V3>> = self.parts.iter().map(|p| p.points.iter().map(|p| turn(*p)).collect()).collect();
-        let reach = seen.iter().flatten().fold(self.radius * 0.35, |r, p| r.max(p[0].abs()).max(p[1].abs()));
-        let scale = n as f32 * 0.47 / reach;
+        let seen: Vec<Vec<V3>> = self.parts.iter().map(|part| part.points.iter().map(|p| turn(moved(part, *p, true))).collect()).collect();
+        let scale = n as f32 / 2.0 / self.reach(view);
         let mid = n as f32 / 2.0;
         let sun = unit([-0.45, 0.75, -0.75]);
         let mut depth = vec![f32::MAX; n * n];
@@ -760,7 +1117,7 @@ impl Model {
                 let e = |a: V3, b: V3| -> V3 { std::array::from_fn(|i| b[i] - a[i]) };
                 let (a, b) = (e(v[0], v[1]), e(v[0], v[2]));
                 let flat = unit([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
-                let normals = f.map(|i| part.normals.get(i as usize).map_or(flat, |x| turn(*x)));
+                let normals = f.map(|i| part.normals.get(i as usize).map_or(flat, |x| turn(moved(part, *x, false))));
                 let edge = |i: usize, f: fn(f32, f32) -> f32| f(f(s[0][i], s[1][i]), s[2][i]);
                 let from = [edge(0, f32::min).max(0.0) as usize, edge(1, f32::min).max(0.0) as usize];
                 let to = [(edge(0, f32::max) as usize + 1).min(n), (edge(1, f32::max) as usize + 1).min(n)];
@@ -779,6 +1136,11 @@ impl Model {
                             continue;
                         }
                         let mut c = [part.colour[0], part.colour[1], part.colour[2]];
+                        let along = if part.along.is_empty() { 0.0 } else { (0..3).map(|i| w[i] * part.along.get(f[i] as usize).copied().unwrap_or(0.0)).sum::<f32>() };
+                        let on = pose.part.is_none_or(|v| part.along.is_empty() || along <= v);
+                        if part.shine.is_none() && !on {
+                            continue; // the empty part of the tube
+                        }
                         if let Some(skin) = part.skin.as_ref().filter(|_| !part.uv.is_empty()) {
                             let uv: [f32; 2] = std::array::from_fn(|k| (0..3).map(|i| w[i] * part.uv[f[i] as usize][k]).sum::<f32>());
                             let t = sample(skin, uv);
@@ -793,8 +1155,14 @@ impl Model {
                         }
                         // Game textures are dark, as the game adds its own lamps.
                         let light = 0.55 + 0.75 * dot(m, sun).max(0.0) + 0.15 * (-m[2]).max(0.0);
+                        let mut glow = [0.0; 3];
+                        if let Some((shine, colour)) = part.shine.as_ref().filter(|_| on && !part.uv.is_empty() && (!part.lamp || pose.lamp.is_some())) {
+                            let t = sample(shine, std::array::from_fn(|k| (0..3).map(|i| w[i] * part.uv[f[i] as usize][k]).sum::<f32>()));
+                            let colour = if part.lamp { pose.lamp.unwrap_or_default() } else { *colour };
+                            glow = std::array::from_fn(|i| t[i] * colour[i]);
+                        }
                         depth[at] = z;
-                        out[at] = [(c[0] * light).min(1.0), (c[1] * light).min(1.0), (c[2] * light).min(1.0), 1.0];
+                        out[at] = [(c[0] * light + glow[0]).min(1.0), (c[1] * light + glow[1]).min(1.0), (c[2] * light + glow[2]).min(1.0), 1.0];
                     }
                 }
             }
@@ -837,6 +1205,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lights_are_counted_from_green_to_red() {
+        // A strip with a green light on its right and a red one on its left, so level 1 is on the right.
+        let mut shine = Picture { size: [10, 1], rgba: vec![0; 40] };
+        shine.rgba[..4].copy_from_slice(&[255, 0, 0, 255]);
+        shine.rgba[36..].copy_from_slice(&[0, 255, 0, 255]);
+        let own = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.1, 0.0], [0.0, 0.1, 0.0]];
+        let part = Part { uv: vec![[0.0, 0.0], [0.99, 0.0], [0.99, 1.0], [0.0, 1.0]], faces: vec![[0, 1, 2], [0, 2, 3]], shine: Some((Arc::new(shine), [1.0; 3])), ..Default::default() };
+        assert_eq!(row(&own, &part), [1.0, 0.0, 0.0, 1.0]);
+        assert!(row(&own, &Part::default()).is_empty());
+        // The bulb of a thermometer is its wide end.
+        let glass = [[0.0, 9.0, 0.0], [3.0, 9.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+        assert_eq!(tube(&glass), [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
     fn half_floats() {
         assert_eq!([half(0x3c00), half(0xc000), half(0x3800), half(0)], [1.0, -2.0, 0.5, 0.0]);
     }
@@ -861,9 +1244,9 @@ mod tests {
             faces: vec![[0, 1, 2], [0, 2, 3]],
             colour: [1.0; 3],
             skin: Some(Arc::new(skin)),
-            cut: false,
+            ..Default::default()
         };
-        let m = Model { parts: vec![part], radius: 1.42, view: (0.0, 0.0) };
+        let m = Model { parts: vec![part], radius: 1.42, view: (0.0, 0.0), base: PLAIN, hub: None, spots: Vec::new() };
         let p = m.draw((0.0, 0.0), 64);
         let at = |x: usize, y: usize| &p.rgba[(y * 64 + x) * 4..][..4];
         assert!(at(16, 16)[0] > 100 && at(16, 16)[2] == 0);

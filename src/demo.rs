@@ -126,6 +126,57 @@ pub fn show(ui: &mut Ui, item: &str, tier: usize, look: &Look, size: Vec2) -> St
     }
 }
 
+/// What the ghost does in each scene of the EMF Reader: nothing, touch, throw, event, touch.
+pub fn activity(ui: &mut Ui, scene: usize, run: f32, size: Vec2) {
+    let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    p.rect_filled(area, 6.0, WALL);
+    let s = Stage { p: &p, r: area, t: ui.input(|i| i.time % 3600.0) as f32 };
+    s.floor();
+    let tall = area.height() * 0.62;
+    // It shakes hands with the door for a moment, then the reading stays.
+    let act = ((run - 0.05) / 0.2).clamp(0.0, 1.0);
+    let ghost = |x: f32, a: f32| s.ghost(s.at(x, 0.9), tall, GHOST.gamma_multiply(a));
+    let mark = |at: Pos2, level: usize| {
+        if run > 0.12 {
+            let c = if level == 5 { RED } else { AMBER };
+            for i in 0..3 {
+                let v = (s.t * 0.7 + i as f32 / 3.0).fract();
+                s.p.circle_stroke(at, 8.0 + v * area.height() * 0.24, Stroke::new(2.0, c.gamma_multiply(1.0 - v)));
+            }
+            s.say(at, level, 22.0, c);
+        }
+    };
+    match scene {
+        1 | 4 => {
+            let hinge = s.at(0.42, 0.9);
+            let open = act * 0.16;
+            let far = hinge + Vec2::new(area.width() * (0.24 - open), 0.0);
+            let up = Vec2::new(0.0, -area.height() * 0.66);
+            s.p.add(Shape::convex_polygon(vec![hinge, far, far + up, hinge + up], Color32::from_rgb(96, 70, 48), Stroke::new(2.0, LINE)));
+            s.p.circle_filled(far + up * 0.45 - Vec2::new(6.0, 0.0), 3.0, AMBER);
+            ghost(0.84, 0.35);
+            mark(far + up * 0.45, scene + 1);
+        }
+        2 => {
+            let v = act;
+            let at = s.at(0.72 - 0.5 * v, 0.5 - 1.1 * v * (1.0 - v) + 0.36 * v);
+            s.p.rect_filled(Rect::from_center_size(at, Vec2::new(15.0, 17.0)), 3.0, LIGHT);
+            s.p.circle_stroke(at + Vec2::new(10.0, 0.0), 4.5, Stroke::new(2.5, LIGHT));
+            ghost(0.84, 0.35);
+            mark(s.at(0.72, 0.5), 3);
+        }
+        3 => {
+            // Now it can be seen.
+            ghost(0.5, 0.35 + 0.65 * act);
+            mark(s.at(0.76, 0.35), 4);
+        }
+        _ => ghost(0.84, 0.2),
+    }
+    s.say(s.at(0.5, 0.1), crate::kit::SCENES[scene].1, 14.0, GHOST);
+}
+
 // beep beep beep BEEP BEEP. ok im leaving
 fn emf(s: &Stage, tier: usize, level: usize) -> String {
     let level = level.clamp(1, 5);
@@ -333,7 +384,7 @@ fn sound(s: &Stage, tier: usize) -> String {
 fn cold(s: &Stage, tier: usize) -> String {
     let speed = [14.0, 9.0, 6.0][tier];
     let v = 16.0 - 20.0 * (s.run(speed) * 1.25).min(1.0);
-    let cold = v < 0.0;
+    let cold = v < 1.0;
     let c = if cold { Color32::from_rgb(120, 205, 255) } else if v < 6.0 { Color32::from_rgb(170, 220, 240) } else { AMBER };
     s.p.rect_filled(s.r, 6.0, if cold { Color32::from_rgb(26, 48, 70) } else { WALL });
     let tube = Rect::from_center_size(s.at(0.28, 0.45), Vec2::new(16.0, s.r.height() * 0.66));
@@ -348,7 +399,7 @@ fn cold(s: &Stage, tier: usize) -> String {
             s.p.circle_filled(s.at(x, (s.t * 0.12 + i as f32 * 0.37).fract()), 2.0, GHOST.gamma_multiply(0.7));
         }
     }
-    if cold { "Below 0: this is the evidence. Mark Freezing".into() } else if v < 6.0 { "Getting cold. The ghost's room is often the coldest, but only below 0 counts".into() } else { "Hold it in a room and wait. It needs some seconds".into() }
+    if cold { "Below 1.0: this is the evidence. Mark Freezing".into() } else if v < 6.0 { "Getting cold. The ghost's room is often the coldest, but only below 1.0 counts".into() } else { "Hold it in a room and wait. It needs some seconds".into() }
 }
 
 // ctrl+z for murder

@@ -1,8 +1,9 @@
 //! What each evidence looks and sounds like, on every tier.
-use eframe::egui::{Ui, Vec2};
+use eframe::egui::{Color32, RichText, Ui, Vec2};
 
 use crate::demo::{self, Look};
 use crate::game::{Evidence, Game};
+use crate::kit::{self, Kits};
 use crate::photo::{Album, Key};
 use crate::voice::{Kind, Voices};
 
@@ -35,33 +36,59 @@ const UV: [&str; 4] = [
 
 const TIERS: [&str; 3] = ["Tier I", "Tier II", "Tier III"];
 
-/// One drawing that shows the three tiers in turn.
-fn tiers(ui: &mut Ui, item: &str, about: [&str; 3]) {
-    let t = (ui.input(|i| i.time) / 2.6) as usize % 3;
-    ui.vertical(|ui| {
-        let wide = ui.available_width().min(190.0);
-        ui.set_width(wide);
-        demo::show(ui, item, t, &Look { emf: 5, pill: 0 }, Vec2::new(wide, 108.0));
-        ui.label(eframe::egui::RichText::new(format!("{}: {}", TIERS[t], about[t])).size(12.0));
+/// The three tiers next to each other, doing the same thing at the same time. Clicking one picks whose sound is heard.
+fn tiers(ui: &mut Ui, g: &Game, kits: &mut Kits, voices: &mut Voices, item: &str, act: kit::Act) {
+    let gap = 6.0;
+    let side = ((ui.available_width() - 2.0 * gap) / 3.0).clamp(50.0, 116.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (t, name) in TIERS.into_iter().enumerate() {
+            let r = ui.vertical(|ui| {
+                ui.set_width(side);
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let back = ui.painter().add(eframe::egui::Shape::Noop);
+                if kits.failed(ui.ctx(), &g.data, item, t) && demo::has(item) {
+                    let emf = if let kit::Act::Emf(l, _) = act { l } else { 5 };
+                    demo::show(ui, item, t, &Look { emf, pill: 0 }, Vec2::splat(side));
+                } else {
+                    kits.show(ui, &g.data, item, t, act, side, false);
+                }
+                let on = item == "EMF Reader" && voices.loud && voices.tier == t;
+                ui.painter().set(back, eframe::egui::Shape::rect_filled(ui.min_rect(), 5.0, if on { Color32::from_rgb(38, 58, 44) } else { Color32::from_gray(46) }));
+                ui.vertical_centered(|ui| ui.label(RichText::new(name).size(12.0)));
+            }).response;
+            if item == "EMF Reader" && r.interact(eframe::egui::Sense::click()).on_hover_text("Click to hear this one").clicked() {
+                (voices.loud, voices.tier) = (true, t);
+            }
+        }
     });
 }
 
-pub fn show(ui: &mut Ui, g: &Game, album: &mut Album, voices: &mut Voices, e: Evidence) {
+pub fn show(ui: &mut Ui, g: &Game, album: &mut Album, kits: &mut Kits, voices: &mut Voices, e: Evidence) {
     ui.add_space(2.0);
     let mut list = pictures(e);
     match e {
-        Evidence::Emf | Evidence::SpiritBox => {
-            ui.horizontal_top(|ui| {
-                album.show(ui, &g.data, &list[0].0, list[0].1, 108.0);
-                if e == Evidence::Emf {
-                    tiers(ui, "EMF Reader", ["needle on 5", "all 5 lights", "says 5"]);
-                } else {
-                    tiers(ui, "Spirit Box", ["white light", "ghost sign", "white lights"]);
-                }
+        Evidence::Emf => {
+            let (n, _) = kit::scene(ui);
+            let (level, does, says) = kit::SCENES[n];
+            tiers(ui, g, kits, voices, "EMF Reader", kit::emf(n));
+            voices.along(ui.ctx(), n + 1, level, &g.data, &g.scripts);
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut voices.loud, "sound");
+                ui.label(RichText::new(format!("{does}: level {level}")).strong().color(if level == 5 { demo::RED } else { demo::AMBER })).on_hover_text(says);
             });
-            if e == Evidence::SpiritBox {
-                voices.buttons(ui, &[(Kind::Where, "Where are you"), (Kind::Age, "How old are you")], &g.data, &g.scripts);
-            }
+        }
+        Evidence::SpiritBox => {
+            let (act, says) = kit::talk(ui);
+            tiers(ui, g, kits, voices, "Spirit Box", act);
+            ui.label(RichText::new(says).size(12.5));
+            voices.buttons(ui, &[(Kind::Where, "Where are you"), (Kind::Age, "How old are you")], &g.data, &g.scripts);
+        }
+        Evidence::Freezing => {
+            let (act, says) = kit::cold(ui);
+            tiers(ui, g, kits, voices, "Thermometer", act);
+            ui.label(RichText::new(says).size(12.5));
+            album.rows(ui, &g.data, &list, 62.0);
         }
         Evidence::Writing => {
             // The ghost picks one of several pages, so they take turns.
@@ -73,7 +100,7 @@ pub fn show(ui: &mut Ui, g: &Game, album: &mut Album, voices: &mut Voices, e: Ev
         Evidence::Ultraviolet => {
             album.rows(ui, &g.data, &list, 58.0);
             for l in UV {
-                ui.label(eframe::egui::RichText::new(l).size(12.5));
+                ui.label(RichText::new(l).size(12.5));
             }
         }
         _ => album.rows(ui, &g.data, &list, 92.0),

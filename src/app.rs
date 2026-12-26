@@ -260,6 +260,7 @@ pub struct App {
     sound: Sound,
     voices: Voices,
     album: Album,
+    kits: crate::kit::Kits,
     board: BoardTab,
     store: StoreTab,
     /// The player's own level, 0 if not told.
@@ -401,6 +402,7 @@ impl App {
             sound: Sound::new(),
             voices: Voices::default(),
             album: Album::default(),
+            kits: Default::default(),
             board: BoardTab::default(),
             store: StoreTab::default(),
             level: get("level").and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -1232,7 +1234,7 @@ impl App {
                 // Once found there is nothing left to explain.
                 if mark == Mark::Unknown {
                     ui.label(plain::how(e));
-                    crate::clue::show(ui, g, &mut self.album, &mut self.voices, e);
+                    crate::clue::show(ui, g, &mut self.album, &mut self.kits, &mut self.voices, e);
                 }
             }
             Block::Few => {
@@ -1492,7 +1494,7 @@ impl eframe::App for App {
                     Tab::Ghosts => self.ghosts(ui, &g),
                     Tab::Map => self.map_tab.show(ui, &g, &g.maps[self.map], &mut self.album),
                     Tab::Board => self.board.show(ui, &g.board, &g.maps[self.map], &mut self.level, &mut self.ghost_name, &mut self.alone),
-                    Tab::Store => self.store.show(ui, &g, &mut self.level, &mut self.album, &mut self.voices, g.difficulties[self.difficulty].pill),
+                    Tab::Store => self.store.show(ui, &g, &mut self.level, &mut self.album, &mut self.kits, &mut self.voices, g.difficulties[self.difficulty].pill),
                     Tab::Media => self.media.show(ui, &g),
                     Tab::Guide => self.guide.show(ui, &g, &mut self.album, &g.maps[self.map], &g.difficulties[self.difficulty], self.blood_moon, &self.board.picked),
                     Tab::Collect => self.collect.show(ui, &g.items, &g.data),

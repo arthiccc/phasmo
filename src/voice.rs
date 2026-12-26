@@ -380,6 +380,23 @@ fn load(data: &Path, clip: &Clip) -> Res<Vec<u8>> {
     Ok(wave(&decode(&bank)?))
 }
 
+/// How high the Tier II beep is at a level from 2 to 5, from the game's code.
+fn emf_pitch(level: usize) -> f32 {
+    0.58378f32.powf(1.0 / (level.clamp(2, 5) - 1) as f32)
+}
+
+/// Higher and shorter, or lower and longer: the same samples at another speed.
+fn pitched(mut wave: Vec<u8>, pitch: f32) -> Vec<u8> {
+    for at in [24, 28] {
+        let v = u32::from_le_bytes([wave[at], wave[at + 1], wave[at + 2], wave[at + 3]]) as f32 * pitch;
+        // Both have to fit whole samples.
+        wave[at..at + 4].copy_from_slice(&(v as u32 / 4 * 4).to_le_bytes());
+    }
+    let (rate, block) = (u32::from_le_bytes([wave[24], wave[25], wave[26], wave[27]]), u16::from_le_bytes([wave[32], wave[33]]) as u32);
+    wave[28..32].copy_from_slice(&(rate * block).to_le_bytes());
+    wave
+}
+
 /// Plays a wave file and stops the one before it.
 #[cfg(windows)]
 fn play(wave: Vec<u8>) {
@@ -433,6 +450,10 @@ pub struct Voices {
     next: HashMap<Kind, usize>,
     busy: Option<(Kind, Receiver<Played>)>,
     says: Option<(Kind, String)>,
+    /// The scenes beep along, with the reader of this tier.
+    pub loud: bool,
+    pub tier: usize,
+    beat: usize,
 }
 
 impl Voices {
@@ -440,6 +461,42 @@ impl Voices {
         if sounds.is_empty() {
             return;
         }
+        self.finish();
+        ui.horizontal_wrapped(|ui| {
+            for (kind, name) in sounds {
+                if ui.add_enabled(self.busy.is_none(), PlayButton(name)).clicked() {
+                    self.start(ui.ctx(), *kind, 1.0, data.to_owned(), scripts);
+                }
+            }
+            if let Some((_, says)) = self.says.as_ref().filter(|s| sounds.iter().any(|k| k.0 == s.0)) {
+                ui.weak(says);
+            }
+        });
+    }
+
+    /// The sound of an EMF Reader at a level from 2 to 5, as the game plays it.
+    // beep. beep. bEEp. BEEP. (this is what 4 years of college sounds like)
+    pub fn emf(&mut self, ctx: &Context, tier: usize, level: usize, data: &Path, scripts: &HashMap<i64, String>) {
+        self.finish();
+        if level < 2 || self.busy.is_some() {
+            return;
+        }
+        // Tier II has one beep that gets higher with each level. The others have their own sound for 5.
+        let kind = Kind::Emf(tier, tier == 1 || level == 5);
+        self.start(ctx, kind, if tier == 1 { emf_pitch(level) } else { 1.0 }, data.to_owned(), scripts);
+    }
+
+    /// Plays along with the scene: one sound each time its number changes.
+    pub fn along(&mut self, ctx: &Context, beat: usize, level: usize, data: &Path, scripts: &HashMap<i64, String>) {
+        if self.beat != beat {
+            self.beat = beat;
+            if self.loud {
+                self.emf(ctx, self.tier, level, data, scripts);
+            }
+        }
+    }
+
+    fn finish(&mut self) {
         if let Some((kind, rx)) = &self.busy {
             if let Ok(done) = rx.try_recv() {
                 let kind = *kind;
@@ -456,19 +513,9 @@ impl Voices {
                 }));
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            for (kind, name) in sounds {
-                if ui.add_enabled(self.busy.is_none(), PlayButton(name)).clicked() {
-                    self.start(ui.ctx(), *kind, data.to_owned(), scripts);
-                }
-            }
-            if let Some((_, says)) = self.says.as_ref().filter(|s| sounds.iter().any(|k| k.0 == s.0)) {
-                ui.weak(says);
-            }
-        });
     }
 
-    fn start(&mut self, ctx: &Context, kind: Kind, data: PathBuf, scripts: &HashMap<i64, String>) {
+    fn start(&mut self, ctx: &Context, kind: Kind, pitch: f32, data: PathBuf, scripts: &HashMap<i64, String>) {
         let (tx, rx) = channel();
         let (ctx, known, n) = (ctx.clone(), self.known.get(&kind).cloned(), self.next.get(&kind).copied().unwrap_or(0));
         // The names are only needed to find the sounds the first time.
@@ -480,7 +527,7 @@ impl Voices {
                     Some(l) => l,
                     None => clips(&data, &scripts, kind)?,
                 };
-                play(load(&data, &list[n % list.len()])?);
+                play(pitched(load(&data, &list[n % list.len()])?, pitch));
                 Ok((list, n))
             };
             let _ = tx.send(run().map_err(|e| e.to_string()));
@@ -523,6 +570,14 @@ mod tests {
         }
         assert_eq!(n, 137);
         assert!(setup(1).is_err());
+    }
+
+    #[test]
+    fn beeps_get_higher() {
+        let all: Vec<u32> = (2..=5).map(|l| (emf_pitch(l) * 1000.0).round() as u32).collect();
+        assert_eq!(all, [584, 764, 836, 874]);
+        let w = pitched(wave(&Pcm { rate: 48000, channels: 2, samples: vec![0; 8] }), 0.5);
+        assert_eq!((&w[24..28], &w[28..32]), (&24000u32.to_le_bytes()[..], &96000u32.to_le_bytes()[..]));
     }
 
     #[test]

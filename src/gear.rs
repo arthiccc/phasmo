@@ -9,6 +9,7 @@ use crate::level::{ptrs, Sprite};
 use crate::demo::{self, Look};
 use crate::items;
 use crate::flow;
+use crate::kit::{self, Kits};
 use crate::photo::{Album, Key};
 use crate::voice::Voices;
 use crate::unity::SerializedFile;
@@ -596,13 +597,13 @@ pub struct StoreTab {
     picked: usize,
     tier: usize,
     find: String,
-    /// The level the drawn EMF Reader shows.
+    /// The level the EMF Reader shows, or 0 to go through all of them.
     emf: usize,
 }
 
 impl Default for StoreTab {
     fn default() -> Self {
-        Self { picked: 0, tier: 0, find: String::new(), emf: 5 }
+        Self { picked: 0, tier: 0, find: String::new(), emf: 0 }
     }
 }
 
@@ -610,7 +611,7 @@ impl StoreTab {
     pub fn jump(&mut self, item: usize) {
         (self.picked, self.find) = (item, String::new());
     }
-    pub fn show(&mut self, ui: &mut Ui, g: &Game, level: &mut i32, album: &mut Album, voices: &mut Voices, pill: i32) {
+    pub fn show(&mut self, ui: &mut Ui, g: &Game, level: &mut i32, album: &mut Album, kits: &mut Kits, voices: &mut Voices, pill: i32) {
         if let Err(e) = &g.store {
             ui.label(format!("The store could not be read: {e}"));
             return;
@@ -672,7 +673,7 @@ impl StoreTab {
                 egui::ScrollArea::vertical().id_salt(("item", self.picked)).auto_shrink(false).show(ui, |ui| {
                     ui.set_max_width(ui.available_width() - 6.0);
                     if let Some(i) = list.get(self.picked) {
-                        self.page(ui, g, i, *level, album, voices, pill);
+                        self.page(ui, g, i, *level, album, kits, voices, pill);
                     }
                 });
             });
@@ -714,7 +715,7 @@ impl StoreTab {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn page(&mut self, ui: &mut Ui, g: &Game, item: &Item, level: i32, album: &mut Album, voices: &mut Voices, pill: i32) {
+    fn page(&mut self, ui: &mut Ui, g: &Game, item: &Item, level: i32, album: &mut Album, kits: &mut Kits, voices: &mut Voices, pill: i32) {
         let info = items::about(&item.name);
         ui.label(RichText::new(&item.name).strong().size(25.0));
         if let Some(i) = &info {
@@ -744,7 +745,7 @@ impl StoreTab {
         ui.add_space(8.0);
         let (sounds, shots, special, finds) = (items::sounds(&item.name, self.tier), items::pictures(&item.name, self.tier), items::special(&item.name), items::finds(&item.name));
         let mut list = Vec::new();
-        for (part, on) in [(Part::See, demo::has(&item.name)), (Part::How, info.is_some()), (Part::Hear, !sounds.is_empty()), (Part::Look, !shots.is_empty()),
+        for (part, on) in [(Part::See, true), (Part::How, info.is_some()), (Part::Hear, !sounds.is_empty()), (Part::Look, !shots.is_empty()),
             (Part::Finds, finds.is_some()), (Part::Special, !special.is_empty()), (Part::Text, !t.about.trim().is_empty())] {
             if on {
                 list.push(part);
@@ -759,21 +760,71 @@ impl StoreTab {
             Part::See => {
                 head(ui, "See it work");
                 let wide = ui.available_width();
-                let says = demo::show(ui, &item.name, tier, &Look { emf: *emf, pill }, Vec2::new(wide, (wide * 0.5).clamp(170.0, 230.0)));
+                let (moving, broken) = (demo::has(&item.name), kits.failed(ui.ctx(), &g.data, &item.name, tier));
+                let tall = (wide * 0.46).clamp(150.0, 210.0);
+                let (scene, run) = kit::scene(ui);
+                let (act, line) = match item.name.as_str() {
+                    "EMF Reader" => {
+                        let n = if *emf == 0 { scene } else { *emf - 1 };
+                        (if *emf == 0 { kit::emf(n) } else { kit::Act::Emf(*emf, *emf) }, Some(kit::SCENES[n].2))
+                    }
+                    "Spirit Box" => { let t = kit::talk(ui); (t.0, Some(t.1)) }
+                    "Thermometer" => { let t = kit::cold(ui); (t.0, Some(t.1)) }
+                    _ => (kit::Act::Still, None),
+                };
+                let mut says = String::new();
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if !broken {
+                        let back = ui.painter().add(egui::Shape::Noop);
+                        let at = ui.cursor().min;
+                        kits.show(ui, &g.data, &item.name, tier, act, tall, true);
+                        ui.painter().set(back, egui::Shape::rect_filled(Rect::from_min_size(at, Vec2::splat(tall)), 6.0, Color32::from_gray(46)));
+                    }
+                    let size = Vec2::new(ui.available_width(), tall);
+                    if item.name == "EMF Reader" && !broken {
+                        let n = if *emf == 0 { scene } else { *emf - 1 };
+                        demo::activity(ui, n, if *emf == 0 { run } else { (ui.input(|i| i.time) as f32 / 2.6).fract() }, size);
+                    } else if let Some(l) = line.filter(|_| !broken) {
+                        let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+                        ui.painter().rect_filled(area, 6.0, demo::WALL);
+                        let text = ui.painter().layout(l.to_owned(), FontId::proportional(18.0), demo::LIGHT, area.width() - 20.0);
+                        ui.painter().galley(area.center() - text.size() / 2.0, text, demo::LIGHT);
+                    } else if moving {
+                        says = demo::show(ui, &item.name, tier, &Look { emf: (*emf).max(1), pill }, size);
+                    }
+                });
                 if item.name == "EMF Reader" {
+                    if *emf == 0 {
+                        voices.tier = tier;
+                        voices.along(ui.ctx(), scene + 1, kit::SCENES[scene].0, &g.data, &g.scripts);
+                    }
                     ui.horizontal(|ui| {
-                        ui.label("Level");
+                        ui.selectable_value(emf, 0, RichText::new("Play").size(14.0));
                         for n in 1..=5 {
-                            ui.selectable_value(emf, n, RichText::new(format!(" {n} ")).size(15.0));
+                            if ui.selectable_value(emf, n, RichText::new(format!(" {n} ")).size(15.0)).on_hover_text("Shows it and plays its sound").clicked() {
+                                voices.emf(ui.ctx(), tier, n, &g.data, &g.scripts);
+                            }
                         }
+                        ui.checkbox(&mut voices.loud, "sound");
                     });
                 }
-                // Always the same height, so the page does not jump.
-                ui.allocate_ui(Vec2::new(wide, 38.0), |ui| {
-                    ui.set_min_height(38.0);
-                    ui.label(RichText::new(says).size(14.0));
-                });
-                ui.label(RichText::new("a drawing, not a game picture").size(11.5).weak());
+                if let Some(l) = line.filter(|_| !broken && item.name == "EMF Reader") {
+                    says = l.into();
+                }
+                if !says.is_empty() {
+                    // Always the same height, so the page does not jump.
+                    ui.allocate_ui(Vec2::new(wide, 38.0), |ui| {
+                        ui.set_min_height(38.0);
+                        ui.label(RichText::new(says).size(14.0));
+                    });
+                }
+                let about = match (broken, moving) {
+                    (true, _) => "a drawing, the game's model could not be read",
+                    (_, true) if line.is_none() || item.name == "EMF Reader" => "The item is the game's own model: drag to turn it, double click to reset. The scene is a drawing.",
+                    _ => "The game's own model: drag to turn it, double click to reset.",
+                };
+                ui.label(RichText::new(about).size(11.5).weak());
             }
             Part::How => {
                 head(ui, "How to use it");

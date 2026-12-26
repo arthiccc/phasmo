@@ -16,6 +16,7 @@ mod game;
 mod gear;
 mod haunt;
 mod items;
+mod kit;
 mod level;
 mod myth;
 mod photo;
@@ -94,6 +95,20 @@ fn check(dir: &Path) {
             }
         }
         println!("{set}: {good} pictures, {bare} without{}", bad.iter().map(|b| format!("\n  {b}")).collect::<String>());
+    }
+    for item in items::ALL {
+        for tier in 0..3 {
+            match reader.kit(item, tier) {
+                Ok(m) => {
+                    println!("{item} {}: {} corners, {}{}", tier + 1, m.corners(), if m.textured() { "painted" } else { "no texture" }, if m.spots.is_empty() { "" } else { ", has a screen" });
+                    if let Some(dir) = std::env::var_os("PHASMO_KIT") {
+                        let p = m.draw_as(m.view, 300, art::Pose { needle: Some(35.0), part: Some(0.7), lamp: None });
+                        let _ = std::fs::write(Path::new(&dir).join(format!("{item} {tier}.rgba")), p.rgba);
+                    }
+                }
+                Err(e) => println!("{item} {}: failed: {e}", tier + 1),
+            }
+        }
     }
     voice::check(&g.data, &g.scripts);
     photo::check(&g.data);

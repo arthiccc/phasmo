@@ -313,7 +313,9 @@ All of this is read from the game's code (0.21.1.0).
 **Freezing**
 
 - The ghost's room cools down by 0.1 degrees per second to a limit that depends on the weather, then by 0.033 per second.
-- Without Freezing as evidence it stops at 1 degree. Below 0 is always Freezing.
+- Without Freezing as evidence it stops at 1 degree. So anything below 1.0 (33.8 F) is always Freezing, 0.5 too. You do not have to wait for a minus.
+- The thermometer adds a random 0 to 3 degrees to the real number, 0 to 2 on Tier III. It never shows less than the room has. So a 3 can be a room with 0: keep holding it.
+- Seeing your breath only needs 5 degrees or less. That is not evidence.
 - With the breaker on, other rooms warm up by 0.025 per second to 20. So with power the ghost's room stands out more and more.
 
 | Weather | Rooms start at (breaker off) | Time to 0 degrees |

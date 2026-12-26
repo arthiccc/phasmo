@@ -11,7 +11,7 @@ pub fn how(e: Evidence) -> &'static str {
         Evidence::Ultraviolet => "Shine the UV light on doors, windows, light switches and lamps the ghost used. It counts if you see a glowing print.",
         Evidence::Orb => "Look at the ghost's room through a video camera with the lights off. It counts if you see a small white dot floating.",
         Evidence::Writing => "Put the writing book in the ghost's room and wait. It counts if the ghost draws in it.",
-        Evidence::Freezing => "Hold the thermometer in the ghost's room and wait. It counts if it shows less than 0 degrees.",
+        Evidence::Freezing => "Hold the thermometer in the ghost's room and wait. It counts if it shows less than 1.0 degrees.",
         Evidence::Dots => "Put the D.O.T.S projector in the ghost's room. It counts if a green figure walks through the dots.",
     }
 }

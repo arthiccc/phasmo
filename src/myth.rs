@@ -49,6 +49,9 @@ pub const ALL: &[Myth] = &[
     m(&[], "Ghost events need you in the ghost's room.", False, "The same floor and within 15 m is enough."),
     m(&[], "Three small EMF readings, so there is no EMF 5.", False, "Each touch is a 5 only 1 in 3 times. Three misses in a row happen 3 in 10 times."),
     m(&[], "You can ask the Spirit Box \"Who are you\".", False, "Who, name and gender questions never get an answer. Ask \"Where are you\"."),
+    m(&[], "Below 3 degrees is Freezing.", False, "Every ghost's room can get down to 1. The thermometer shows up to 3 degrees too warm, so a 3 can be a real 0. Wait for a number below 1.0."),
+    m(&[], "Only a minus counts as Freezing.", False, "Anything below 1.0 (33.8 F) is enough. Rooms without Freezing stop at 1, and the thermometer never shows less than the room has."),
+    m(&[], "You see your breath, so it is Freezing.", False, "Breath shows from 5 degrees down. Every ghost's room can get there."),
     m(&[], "Walls block a crucifix.", False, "It only looks at the distance: 3, 4 or 5 m by tier."),
     m(&[], "Below 50% sanity it hunts right away.", False, "Each time it decides, it is only a 1 in 10 chance. 25 points lower it is 1 in 6."),
 ];

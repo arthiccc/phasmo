@@ -75,8 +75,8 @@ pub fn about(name: &str) -> Option<Info> {
             &["Go in the ghost's room and turn all lights off there.", "Turn it on and stand close to the ghost.", "Ask \"Where are you\". Wait 2 seconds, then ask again.", "You hear a voice: mark Spirit Box.", "No answer after many tries? Send everyone else out. Some ghosts only talk to one person."],
             ["Works up to 3 m. 60% chance per question.", "Works up to 4 m. 70% chance per question, and the voice is clearer.", "Works up to 5 m. 80% chance per question, and less noise."]),
         "Thermometer" => info("Shows how cold a room is. The ghost makes its room cold.",
-            &["Hold it in a room and wait for the number.", "A colder room than the others is probably the ghost's room.", "Below 0 is an evidence: mark Freezing."],
-            ["Slow. You wait for the red line to stop.", "Faster, with a number.", "The fastest."]),
+            &["Hold it in a room and wait for the number.", "A colder room than the others is probably the ghost's room.", "Below 1.0 (33.8 F) is an evidence: mark Freezing. No other ghost makes a room that cold."],
+            ["Slow. You wait for the red line to stop. Shows up to 3 degrees too warm.", "Faster, with a number. Also up to 3 degrees too warm.", "The fastest, and only up to 2 degrees too warm."]),
         "Tripod" => info("A stand for the video camera, so it sees over furniture.",
             &["Put a video camera on it in the van. Then you carry both as one item.", "Put it where it sees the whole room.", "Watch it on the screen in the van."],
             ["The ghost knocks it over often.", "You can turn it from the van.", "Hard to knock over."]),
@@ -175,12 +175,13 @@ pub fn sounds(name: &str, tier: usize) -> &'static [(Kind, &'static str)] {
     }
 }
 
+/// Every item of the store.
+pub const ALL: [&str; 22] = ["Crucifix", "D.O.T.S. Projector", "Dowsing Rods", "EMF Reader", "Firelight", "Flashlight", "Ghost Writing Book", "Head Gear", "Igniter", "Incense",
+    "Motion Sensor", "Parabolic Microphone", "Photo Camera", "Salt", "Sanity Medication", "Sound Recorder", "Sound Sensor", "Spirit Box", "Thermometer", "Tripod", "UV Light", "Video Camera"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    pub const ALL: [&str; 22] = ["Crucifix", "D.O.T.S. Projector", "Dowsing Rods", "EMF Reader", "Firelight", "Flashlight", "Ghost Writing Book", "Head Gear", "Igniter", "Incense",
-        "Motion Sensor", "Parabolic Microphone", "Photo Camera", "Salt", "Sanity Medication", "Sound Recorder", "Sound Sensor", "Spirit Box", "Thermometer", "Tripod", "UV Light", "Video Camera"];
 
     #[test]
     fn every_item_is_explained() {
