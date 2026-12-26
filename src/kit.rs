@@ -154,7 +154,9 @@ impl Kits {
             touch.on_hover_cursor(egui::CursorIcon::Grab);
         }
         if act != Act::Still {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+            // Zooming has to be smooth, the rest only has to move.
+            let wait = if matches!(act, Act::Cold(_, z) if z > 0.0 && z < 1.0) { 8 } else { 40 };
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(wait));
         }
     }
 }

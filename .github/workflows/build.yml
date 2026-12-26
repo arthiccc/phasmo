@@ -1,9 +1,14 @@
 name: build
+
 on:
   push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+
 permissions:
-  contents: read
+  contents: write
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -15,3 +20,33 @@ jobs:
         with:
           name: phasmo-windows
           path: target/release/phasmo.exe
+      # A new version in Cargo.toml becomes a release, once RELEASE.md is about it. The page
+      # only goes public with the exe on it. For a version that is already out, only the text is updated.
+      - name: Release a new version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if ! grep -qx "## new in $v" <(tr -d '\r' < RELEASE.md) || ! grep -q "releases/download/$v/" RELEASE.md; then
+            echo "RELEASE.md isn't about $v yet"
+            exit 0
+          fi
+          # size and checksum of the exe people get, not of this build
+          notes() {
+            size=$(stat -c %s "$1" | awk '{printf "%.1f MB", $1 / 1000000}')
+            sha=$(sha256sum "$1" | cut -c1-64)
+            sed "s/@SIZE@/$size/; s/@SHA256@/$sha/" RELEASE.md > notes.md
+            if grep -qE "@SIZE@|@SHA256@" notes.md; then exit 1; fi
+          }
+          if gh release view "$v" >/dev/null 2>&1; then
+            mkdir -p out
+            gh release download "$v" -p phasmo.exe -D out
+            notes out/phasmo.exe
+            gh release edit "$v" --notes-file notes.md
+          else
+            notes target/release/phasmo.exe
+            gh release create "$v" target/release/phasmo.exe --title "$v" --notes-file notes.md --target "$GITHUB_SHA" --latest
+          fi
