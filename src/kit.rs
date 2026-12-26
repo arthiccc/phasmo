@@ -29,8 +29,8 @@ pub enum Act {
     Still,
     /// Level from 1 to 5, and the one before.
     Emf(usize, usize),
-    /// Degrees Celsius.
-    Cold(f32),
+    /// Degrees Celsius, and how far the view is zoomed in on the reading, from 0 to 1.
+    Cold(f32, f32),
     /// Spirit Box: listening, heard without an answer, answered.
     Talk(Option<bool>),
 }
@@ -111,12 +111,13 @@ impl Kits {
         let turned = if turn { *turned } else { (0.0, 0.0) };
         let view = (model.view.0 + turned.0, model.view.1 + turned.1);
         let now = ui.input(|i| i.time);
-        let pose = pose(item, tier, act, now);
+        let mut pose = pose(item, tier, act, now);
+        pose.near = near(&model, view, tier, act);
         // Rougher while it turns, so that it stays smooth.
         let dots = (side * ui.ctx().pixels_per_point()) as usize / if touch.dragged() { 2 } else { 1 };
         let fine = |v: f32| (v * 200.0).round() as i32;
         let lamp = pose.lamp.map_or(-1, |c| fine(c[0]) * 1000 + fine(c[1]));
-        let look = (name, [fine(view.0), fine(view.1)], [pose.needle.map_or(999, |v| v.round() as i32), pose.part.map_or(999, fine), lamp, 0, 0], dots.max(8));
+        let look = (name, [fine(view.0), fine(view.1)], [pose.needle.map_or(999, |v| v.round() as i32), pose.part.map_or(999, fine), lamp, pose.near.map_or(0, |n| fine(n.1)), pose.near.map_or(0, |n| fine(n.0[1]))], dots.max(8));
         if self.drawn.len() > 400 {
             self.drawn.clear();
         }
@@ -126,7 +127,8 @@ impl Kits {
         });
         ui.painter().image(picture.id(), area, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
         let paint = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-        let place = |p: [f32; 2]| area.center() + Vec2::new(p[0], p[1]) * side / 2.0;
+        let (aim, close) = pose.near.unwrap_or(([0.0; 2], 1.0));
+        let place = |p: [f32; 2]| area.center() + Vec2::new(p[0] - aim[0], p[1] - aim[1]) * close * side / 2.0;
         // Seen from behind there is no screen.
         if (turned.0.cos() * turned.1.cos()) > 0.1 {
             screen(&paint, &model, view, item, tier, act, now, &place);
@@ -137,6 +139,17 @@ impl Kits {
                 paint.line_segment([place(a), place(b)], Stroke::new((side / 90.0).clamp(1.5, 4.0), Color32::from_rgb(205, 40, 35)));
             }
         }
+        // The hair of a line next to the tube says nothing without a number.
+        if let (0, Act::Cold(t, z), Some(at)) = (tier, act, pose.part.and_then(|p| model.tube_at(view, p))) {
+            if z > 0.9 {
+                let (at, c) = (place(at), if t < 1.0 { COLD } else { Color32::WHITE });
+                paint.line_segment([at + Vec2::new(side * 0.07, 0.0), at + Vec2::new(side * 0.2, 0.0)], Stroke::new(2.0, c));
+                let text = paint.layout_no_wrap(format!("{t:.1}"), FontId::proportional(side * 0.13), c);
+                let from = at + Vec2::new(side * 0.22, -text.size().y / 2.0);
+                paint.rect_filled(Rect::from_min_size(from, text.size()).expand(2.0), 3.0, Color32::from_black_alpha(190));
+                paint.galley(from, text, c);
+            }
+        }
         if turn {
             touch.on_hover_cursor(egui::CursorIcon::Grab);
         }
@@ -144,6 +157,30 @@ impl Kits {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
         }
     }
+}
+
+const COLD: Color32 = Color32::from_rgb(120, 215, 235);
+
+/// How full the tube of the Tier I Thermometer is.
+fn tube(t: f32) -> f32 {
+    ((t + 20.0) / 50.0).clamp(0.05, 1.0)
+}
+
+/// A closer look at the reading: the screen, or the end of the red line.
+fn near(m: &Model, view: (f32, f32), tier: usize, act: Act) -> Option<([f32; 2], f32)> {
+    let Act::Cold(t, z) = act else { return None };
+    if z <= 0.0 {
+        return None;
+    }
+    let (at, close) = if tier == 0 {
+        (m.tube_at(view, tube(t))?, 4.2)
+    } else {
+        let q = m.corners_of(view, m.spots.iter().find(|s| s.name.ends_with("Temperature Value"))?);
+        let wide = (0..4).map(|i| (q[i][0] - q[0][0]).hypot(q[i][1] - q[0][1])).fold(0.05, f32::max);
+        ([0, 1].map(|i| (q[0][i] + q[2][i]) / 2.0), (1.3 / wide).clamp(1.0, 9.0))
+    };
+    let z = z * z * (3.0 - 2.0 * z);
+    Some((at.map(|v| v * z), 1.0 + (close - 1.0) * z))
 }
 
 fn pose(item: &str, tier: usize, act: Act, now: f64) -> Pose {
@@ -164,7 +201,7 @@ fn pose(item: &str, tier: usize, act: Act, now: f64) -> Pose {
                 _ => {}
             }
         }
-        ("Thermometer", Act::Cold(t)) if tier == 0 => out.part = Some(((t + 20.0) / 50.0).clamp(0.05, 1.0)),
+        ("Thermometer", Act::Cold(t, _)) if tier == 0 => out.part = Some(tube(t)),
         ("Spirit Box", Act::Talk(Some(answer))) if tier != 1 => out.lamp = Some(if answer { [1.0; 3] } else { [1.0, 0.08, 0.05] }),
         _ => {}
     }
@@ -204,7 +241,7 @@ fn screen(p: &egui::Painter, m: &Model, view: (f32, f32), item: &str, tier: usiz
             }
         }
         ("Thermometer", 1 | 2) => {
-            let t = if let Act::Cold(t) = act { t } else { 15.0 };
+            let t = if let Act::Cold(t, _) = act { t } else { 15.0 };
             plate("Canvas", if t < 1.0 { Color32::from_rgb(150, 195, 220) } else { back });
             text("Temperature Value", &format!("{t:.1}"), 1.0);
             text("CelciusText", "C", 0.9);
@@ -268,13 +305,19 @@ pub fn talk(ui: &Ui) -> (Act, &'static str) {
     }
 }
 
-/// A room that gets colder and warmer again.
+/// A room that gets colder. The view goes in on the reading, waits there below 1.0, and goes out again.
+// enhance. enhance. ok its freezing
 pub fn cold(ui: &Ui) -> (Act, &'static str) {
-    let run = (ui.input(|i| i.time) % 14.0) as f32 / 14.0;
-    let t = 14.0 - 18.0 * (run * 1.6).min(1.0);
-    // New numbers come in steps, not all the time.
-    let t = (t * 2.0).round() / 2.0 - 0.2;
-    (Act::Cold(t), if t < 1.0 { "Below 1.0: mark Freezing" } else if t < 6.0 { "Cold, but only below 1.0 counts" } else { "Give it some seconds" })
+    let run = (ui.input(|i| i.time) % 11.0) as f32;
+    let t = match run {
+        x if x < 1.2 => 8.4,
+        x if x < 2.0 => 4.6,
+        x if x < 3.2 => 2.3,
+        x if x < 4.4 => 1.2,
+        _ => 0.9,
+    };
+    let z = ((run - 1.2) / 0.9).clamp(0.0, 1.0).min(((10.6 - run) / 0.7).clamp(0.0, 1.0));
+    (Act::Cold(t, z), if t < 1.0 { "0.9 is below 1.0: mark Freezing. (Tier I: line only roughly there)" } else if t < 6.0 { "Cold, but only below 1.0 counts" } else { "Give it some seconds" })
 }
 
 #[cfg(test)]

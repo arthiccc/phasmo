@@ -135,7 +135,7 @@ fn check(dir: &Path) {
                 Ok(m) => {
                     println!("{item} {}: {} corners, {}{}", tier + 1, m.corners(), if m.textured() { "painted" } else { "no texture" }, if m.spots.is_empty() { "" } else { ", has a screen" });
                     if let Some(dir) = std::env::var_os("PHASMO_KIT") {
-                        let p = m.draw_as(m.view, 300, art::Pose { needle: Some(35.0), part: Some(0.7), lamp: None });
+                        let p = m.draw_as(m.view, 300, art::Pose { needle: Some(35.0), part: Some(0.7), ..Default::default() });
                         let _ = std::fs::write(Path::new(&dir).join(format!("{item} {tier}.rgba")), p.rgba);
                     }
                 }

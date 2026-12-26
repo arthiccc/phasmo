@@ -134,6 +134,9 @@ const MESH: i32 = 43;
 const CLIP: i32 = 74;
 const AVATAR: i32 = 90;
 const SKINNED: i32 = 137;
+const MATERIAL: i32 = 21;
+const TEXTURE: i32 = 28;
+const SHADER: i32 = 48;
 
 /// Collects objects together with everything that hangs on the same thing.
 struct Catch<'a> {
@@ -284,6 +287,33 @@ pub fn player(game: &Path, file: &str, script: &str) -> Result<(), Box<dyn Error
             }
         }
         c.tree(file, at)?;
+    }
+    if script == "PlayerLOSTarget" {
+        // The crouch height, and what draws the red line of the Tier I Thermometer: paint, shape and shader.
+        let f = c.open(file)?;
+        let globals = f.externals.iter().position(|e| e == "globalgamemanagers.assets").map(|i| i as i32 + 1);
+        let crouch: Vec<bool> = f.scripts.iter().map(|(file, id)| Some(*file) == globals && names.get(id).is_some_and(|n| n == "PCCrouch")).collect();
+        let ids: Vec<i64> = f.objects.iter().filter(|o| o.class_id == MONO_BEHAVIOUR && crouch.get(o.script as usize) == Some(&true)).map(|o| o.path_id).collect();
+        for id in ids {
+            c.keep(file, id)?;
+        }
+        println!("thermometer...");
+        let f = c.open("sharedassets2.assets")?;
+        let wanted: Vec<i64> = f.objects.iter().filter(|o| matches!(o.class_id, MATERIAL | MESH | TEXTURE)).map(|o| o.path_id).collect();
+        for id in wanted {
+            let raw = c.open("sharedassets2.assets")?.raw(id)?;
+            let name = unity::Cursor::new(&raw).string().unwrap_or_default().to_lowercase();
+            if !name.contains("thermo_1") && !name.contains("thermo level 1") && !name.contains("thermo_level1") && !name.contains("thermometer_1") {
+                continue;
+            }
+            c.keep("sharedassets2.assets", id)?;
+            for class in [TEXTURE, SHADER] {
+                for (to, id) in c.pointed("sharedassets2.assets", &raw, class)? {
+                    let raw = c.keep(&to, id)?;
+                    c.shape(&to, id, &raw)?;
+                }
+            }
+        }
     }
     println!("clothes...");
     let skinned: Vec<i64> = c.open("level2")?.objects.iter().filter(|o| o.class_id == SKINNED).map(|o| o.path_id).collect();

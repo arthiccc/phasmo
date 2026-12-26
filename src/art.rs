@@ -240,6 +240,8 @@ pub struct Pose {
     pub part: Option<f32>,
     /// The colour of the lamps that are on.
     pub lamp: Option<V3>,
+    /// A closer look: what is in the middle, from -1 to 1, and how many times larger.
+    pub near: Option<([f32; 2], f32)>,
 }
 
 /// An object from the lobby, centred on zero.
@@ -1093,6 +1095,19 @@ impl Model {
         Some([at, std::array::from_fn(|i| tip[i] + at[i])].map(|p| { let p = self.seen(view, p); [p[0] / reach, -p[1] / reach] }))
     }
 
+    /// Where the liquid ends when the tube is this full, from -1 to 1 in the picture.
+    pub fn tube_at(&self, view: (f32, f32), full: f32) -> Option<[f32; 2]> {
+        let part = self.parts.iter().find(|p| p.shine.is_none() && !p.along.is_empty())?;
+        let end = |v: f32| part.points.iter().zip(&part.along).min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs())).map(|p| p.1).copied();
+        // The middle of the points at both ends of the tube.
+        let mid = |at: f32| {
+            let all: Vec<V3> = part.points.iter().zip(&part.along).filter(|p| (p.1 - at).abs() < 0.02).map(|p| self.seen(view, *p.0)).collect();
+            (!all.is_empty()).then(|| [0, 1].map(|i| all.iter().map(|p| p[i]).sum::<f32>() / all.len() as f32))
+        };
+        let (low, high, reach) = (mid(end(0.0)?)?, mid(end(1.0)?)?, self.reach(view));
+        Some([(low[0] + (high[0] - low[0]) * full) / reach, -(low[1] + (high[1] - low[1]) * full) / reach])
+    }
+
     /// Half the width of the picture, in the size of the model.
     pub(crate) fn reach(&self, view: (f32, f32)) -> f32 {
         self.parts.iter().flat_map(|p| &p.points).map(|p| self.seen(view, *p)).fold(self.radius * 0.35, |r, p| r.max(p[0].abs()).max(p[1].abs())) / 0.94
@@ -1123,15 +1138,17 @@ impl Model {
         };
         // Fits the picture, not the ball around the model, so long thin things are not tiny.
         let seen: Vec<Vec<V3>> = self.parts.iter().map(|part| part.points.iter().map(|p| turn(moved(part, *p, true))).collect()).collect();
-        let scale = n as f32 / 2.0 / self.reach(view);
-        let mid = n as f32 / 2.0;
+        let (aim, near) = pose.near.unwrap_or(([0.0; 2], 1.0));
+        let half = n as f32 / 2.0;
+        let scale = half / self.reach(view) * near;
+        let mid = [half - aim[0] * near * half, half - aim[1] * near * half];
         let sun = unit([-0.45, 0.75, -0.75]);
         let mut depth = vec![f32::MAX; n * n];
         let mut out = vec![[0f32; 4]; n * n];
         for (part, seen) in self.parts.iter().zip(&seen) {
             for f in &part.faces {
                 let v = f.map(|i| seen[i as usize]);
-                let s = v.map(|p| [mid + p[0] * scale, mid - p[1] * scale]);
+                let s = v.map(|p| [mid[0] + p[0] * scale, mid[1] - p[1] * scale]);
                 let area = (s[1][0] - s[0][0]) * (s[2][1] - s[0][1]) - (s[1][1] - s[0][1]) * (s[2][0] - s[0][0]);
                 if area.abs() < 1e-6 {
                     continue;
