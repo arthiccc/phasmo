@@ -1,10 +1,9 @@
-<img src="assets/logo.svg" width="128" alt="phasmo logo, a ghost drawn with a marker">
+<a href="https://github.com/arthiccc/phasmo/releases/latest/download/phasmo.exe"><img align="right" src="docs/download.png" width="310" alt="phasmo.exe, for windows 10 or 11, 64-bit (x64), 11 MB"></a>
+<img src="assets/logo.svg" width="96" alt="phasmo logo, a ghost drawn with a marker">
 
 # phasmo
 
-[![download for windows](https://img.shields.io/badge/%E2%AC%87%20download%20for%20windows-ff9f2e?style=for-the-badge)](https://github.com/arthiccc/phasmo/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
-
-one exe, no install. open the newest build, scroll down, grab `phasmo-windows` (github wants u logged in for that). needs phasmophobia on the same pc.
+no installer, just the exe. needs phasmophobia on the same pc. sha256 and what's new are on the [latest release](https://github.com/arthiccc/phasmo/releases/latest), and it's built by github actions from the code here.
 
 [![build](https://github.com/arthiccc/phasmo/actions/workflows/build.yml/badge.svg)](https://github.com/arthiccc/phasmo/actions/workflows/build.yml)
 
