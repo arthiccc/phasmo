@@ -10,6 +10,15 @@ pub const WALK: f32 = 1.6;
 pub const SPRINT: f32 = 3.0;
 pub const STAMINA: f32 = 3.0;
 pub const TIRED: f32 = 5.0;
+/// Seconds after a sprint you stopped yourself before it starts to fill again, one second for each second.
+pub const BREATH: f32 = 2.0;
+/// A ghost that knows where you are kills you at once from this close, or after a second this close. A Deogen needs two.
+// it was never the scream. it was the 1.1 meters
+pub const KILL: f32 = 1.1;
+pub const NEAR: f32 = 1.5;
+pub fn slow_kill(ghost: i32) -> f32 {
+    if ghost == id::DEOGEN { 2.0 } else { 1.0 }
+}
 /// Part of its base speed a ghost gains per second while it sees you, and loses per second when it knows nothing.
 pub const GAIN: f32 = 0.05;
 pub const LOSS: f32 = 0.01;
@@ -223,6 +232,9 @@ pub struct Hunt {
     blind: f32,
     stamina: f32,
     tired: f32,
+    breath: f32,
+    /// Seconds it has been close enough for the slow kill.
+    close: f32,
     moved: f32,
     /// 0 walk, 1 crouch, 2 run.
     pace: u8,
@@ -260,7 +272,7 @@ impl Hunt {
     fn new(ghost: i32) -> Self {
         let mut h = Self {
             ghost, mask: ghost, you: START.0.into(), it: START.1.into(), hunting: false, time: 0.0, best: 0.0, over: 0.0, bonus: 1.0, knows: None, lost: 9.0,
-            goal: START.1.into(), rest: 0.0, blind: 0.0, stamina: STAMINA, tired: 0.0, moved: 9.0, pace: 0, electronics: false, state: states(ghost).1, count: 0,
+            goal: START.1.into(), rest: 0.0, blind: 0.0, stamina: STAMINA, tired: 0.0, breath: 0.0, close: 0.0, moved: 9.0, pace: 0, electronics: false, state: states(ghost).1, count: 0,
             sanity: 100.0, cursed: false, dark: false, door: 0.0, dots: 0.0, salt: [false; 4], items: Vec::new(), throw: 0.0, called: false, marks: Vec::new(),
             says: String::new(), auto: Some(0), back: false, turned: 9.0, dice: 0x9E37_79B9 ^ (ghost as u32).wrapping_mul(7919), speed: 0.0, clock: 0.0,
         };
@@ -305,6 +317,8 @@ impl Hunt {
         self.blind = 0.0;
         self.stamina = STAMINA;
         self.tired = 0.0;
+        self.breath = 0.0;
+        self.close = 0.0;
         self.salt = [false; 4];
         self.says.clear();
         if (self.you - self.it).length() < 5.0 {
@@ -418,9 +432,12 @@ impl Hunt {
             }
         } else if run && self.moved < 0.05 {
             self.stamina -= dt;
+            self.breath = BREATH;
             if self.stamina <= 0.0 {
-                (self.stamina, self.tired) = (0.0, TIRED);
+                (self.stamina, self.tired, self.breath) = (0.0, TIRED, 0.0);
             }
+        } else if self.breath > 0.0 {
+            self.breath -= dt;
         } else {
             self.stamina = (self.stamina + dt).min(STAMINA);
         }
@@ -456,16 +473,11 @@ impl Hunt {
         }
     }
 
-    fn chase(&mut self, dt: f32) {
-        self.time += dt;
-        let far = (self.you - self.it).length();
-        let sees = self.sees();
-        let heard = self.blind <= 0.0 && far < self.hears();
-        let follows = sees || heard || self.mask == id::DEOGEN && self.blind <= 0.0;
+    /// What it knows of you, and what that does to its speed.
+    fn learn(&mut self, dt: f32, sees: bool, follows: bool) {
         if follows {
             self.knows = Some(self.you);
             self.lost = 0.0;
-            self.goal = self.you;
         } else {
             self.knows = None;
             self.lost += dt;
@@ -476,6 +488,18 @@ impl Hunt {
             self.bonus -= dt * LOSS;
         }
         self.bonus = self.bonus.clamp(1.0, rules::SIGHT_MAX);
+    }
+
+    fn chase(&mut self, dt: f32) {
+        self.time += dt;
+        let far = (self.you - self.it).length();
+        let sees = self.sees();
+        let heard = self.blind <= 0.0 && far < self.hears();
+        let follows = sees || heard || self.mask == id::DEOGEN && self.blind <= 0.0;
+        self.learn(dt, sees, follows);
+        if follows {
+            self.goal = self.you;
+        }
         let left = if clear(self.it, self.you, 0.2) || self.mask != id::DEOGEN { far } else { field(self.you)[cell(self.it)].min(40.0) };
         self.speed = self.pace_of(sees, left).0;
         let goal = self.goal;
@@ -508,7 +532,9 @@ impl Hunt {
                 self.fling(false);
             }
         }
-        if (self.you - self.it).length() < 0.45 {
+        let far = (self.you - self.it).length();
+        self.close = if far < NEAR { self.close + dt } else { 0.0 };
+        if follows && (far < KILL || self.close > slow_kill(self.mask)) {
             self.best = self.best.max(self.time);
             self.over = 2.5;
         }
@@ -870,6 +896,36 @@ impl Hunt {
             s.say(s.at(0.5, 0.5), "CAUGHT", 26.0, RED);
         }
     }
+}
+
+/// The rules of one ghost without the house around them, for a chase on another map.
+pub struct Mind(Hunt);
+
+impl Mind {
+    pub fn new(ghost: i32, state: usize, electronics: bool, count: usize) -> Self {
+        let mut h = Hunt::new(ghost);
+        (h.mask, h.state, h.hunting, h.electronics, h.count) = (ghost, state, true, electronics, count);
+        Self(h)
+    }
+    /// One step of the hunt. `open` is a free line between you, `left` how far it has to walk, `pace` 0 walk, 2 run.
+    /// Returns its speed, whether it sees you, whether it follows you, and why it is that fast.
+    pub fn step(&mut self, dt: f32, you: Pos2, it: Pos2, open: bool, left: f32, pace: Option<u8>) -> (f32, bool, bool, String) {
+        let h = &mut self.0;
+        (h.you, h.it, h.pace) = (you, it, pace.unwrap_or(0));
+        h.tired = 0.0;
+        h.moved = if pace.is_some() { 0.0 } else { h.moved + dt };
+        let far = (you - it).length();
+        let sees = open && !(h.mask == id::KORMOS && far > 0.5 && pace != Some(2));
+        let follows = sees || far < h.hears() || h.mask == id::DEOGEN;
+        h.learn(dt, sees, follows);
+        let (speed, why) = h.pace_of(sees, left);
+        (speed, sees, follows, why)
+    }
+}
+
+/// The switches a ghost has, for other pages.
+pub fn switches(ghost: i32) -> (&'static [&'static str], usize) {
+    states(ghost)
 }
 
 #[cfg(test)]

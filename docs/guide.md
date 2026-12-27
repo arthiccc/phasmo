@@ -335,11 +335,38 @@ All of this is read from the game's code (0.21.1.0).
 ## Running from it
 
 - You walk 1.6 m/s and sprint 3.0 m/s. A normal ghost starts at 1.7, so it catches a walker.
-- A full sprint lasts 3 seconds. Use it all up and you cannot sprint for 5 seconds. Stop a bit earlier and it fills again after 2 seconds.
+- A full sprint lasts 3 seconds. Use it all up and you cannot sprint for 5 seconds. Stop earlier and it waits 2 seconds, then fills up one second for each second.
 - Most ghosts get 5% faster for every second they see you, up to 1.65 times. That takes 13 seconds. An Aswang needs 9.
 - Out of sight it hardly slows down: only 1% per second. So hide early, not late.
 - A Deogen is at full speed from 5.3 m and slowest within 2.4 m of you.
 - Try all of this on a ghost's page: How to spot it, then Try it.
+
+## Looping
+
+**What to do**
+
+- Keep the counter between you and the ghost. It takes the short way to you, so run away from the side it comes from.
+- When it turns around, turn around too.
+- Do not sprint early. A full sprint is 3 seconds and then you cannot sprint for 5.
+- Cut the corners close. That is where you win.
+
+**Why it works**
+
+- The ghost needs time to change direction: 5 m/s for each second. At 2.8 m/s a sharp corner costs it more than half a second, and it swings wide.
+- You turn on the spot. So more corners are better, and a round or very long way is worse.
+- In a straight line it is faster than you after a few seconds. Never run a loop out into a hallway.
+
+**How close is too close**
+
+- It kills you at once at 1.1 m, and after 1 second within 1.5 m. A Deogen needs 2 seconds.
+- That counts across a table too. Something narrow does not protect you.
+- Low furniture does not hide you. It sees your head and gets faster the whole time.
+
+**How sure this is**
+
+- Speeds, sight, sprint, turning and the kill distance are from the game's files and code.
+- The map is read in squares of 20 cm, so anything closer than that is a guess.
+- The chase itself is worked out, not played. The ghost never loses track of you here, and you react after 0.3 seconds. Doors, thrown things and other players are left out.
 
 ## What it sees
 

@@ -14,13 +14,13 @@ use std::sync::mpsc::{channel, Receiver};
 
 const RED: Color32 = Color32::from_rgb(225, 110, 100);
 
-enum Slot<T> {
+pub enum Slot<T> {
     Waiting(Receiver<Result<T, String>>),
     Done(Result<T, String>),
 }
 
 impl<T: Send + 'static> Slot<T> {
-    fn start(ctx: &egui::Context, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
+    pub fn start(ctx: &egui::Context, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -29,7 +29,7 @@ impl<T: Send + 'static> Slot<T> {
         });
         Self::Waiting(rx)
     }
-    fn poll(&mut self) -> Option<&Result<T, String>> {
+    pub fn poll(&mut self) -> Option<&Result<T, String>> {
         if let Self::Waiting(rx) = self {
             match rx.try_recv() {
                 Ok(v) => *self = Self::Done(v),
@@ -819,13 +819,15 @@ const fn topic(group: &'static str, section: &'static str, name: &'static str, a
 const PLAN: &str = "";
 const MYTHS: &str = "?";
 const SIGHT: &str = "What it sees";
-pub const MYTH_PAGE: usize = 11;
-const TOPICS: [Topic; 12] = [
+const LOOP: &str = "Looping";
+pub const MYTH_PAGE: usize = 12;
+const TOPICS: [Topic; 13] = [
     topic("Your game", PLAN, "My plan", "What to carry and who does what"),
     topic("Your game", "Objectives fast", "Objectives fast", "Finish them in the best order"),
     topic("Your game", "Placement", "Where to put things", "D.O.T.S, camera, book, crucifix"),
     topic("The ghost", "Ghost events", "Ghost events", "When they start, how to ask for one"),
     topic("The ghost", "Running from it", "Running", "Your speed, its speed, sprint"),
+    topic("The ghost", LOOP, "Looping", "Run around a counter, every ghost"),
     topic("The ghost", SIGHT, "Can it see me?", "Your hitbox, standing and crouched"),
     topic("The ghost", "How the ghost decides", "How it thinks", "Hunts, evidence chances, cold"),
     topic("The ghost", "Ghosts that change with team size", "Ghosts and team size", "Who is worse in a group"),
@@ -849,6 +851,7 @@ pub struct GuideTab {
     /// The picked page starts at its top.
     fresh: bool,
     sight: crate::sight::Sight,
+    ring: crate::ring::Looper,
 }
 
 /// A page in blocks: what comes before the first bold line, then each bold line with its text.
@@ -1076,6 +1079,10 @@ impl GuideTab {
                 if title == SIGHT {
                     self.sight.show(ui, g);
                     ui.weak(self.sight.note());
+                    ui.add_space(6.0);
+                }
+                if title == LOOP {
+                    self.ring.page(ui, g);
                     ui.add_space(6.0);
                 }
                 let (pictures, texts) = (drawings(title), blocks(section(title)));

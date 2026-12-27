@@ -264,6 +264,9 @@ pub struct App {
     /// The small house to try a ghost in, and whether it shows instead of the drawing.
     house: crate::hunt::Hunt,
     trying: bool,
+    /// Running around a counter from this ghost, instead of the two above.
+    looping: bool,
+    ring: crate::ring::Looper,
     board: BoardTab,
     store: StoreTab,
     /// The player's own level, 0 if not told.
@@ -408,6 +411,8 @@ impl App {
             kits: Default::default(),
             house: Default::default(),
             trying: false,
+            looping: false,
+            ring: Default::default(),
             board: BoardTab::default(),
             store: StoreTab::default(),
             level: get("level").and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -1266,12 +1271,20 @@ impl App {
             Block::Spot => {
                 ui.horizontal(|ui| {
                     head(ui, "How to spot it");
-                    ui.selectable_value(&mut self.trying, false, "Watch");
-                    ui.selectable_value(&mut self.trying, true, "Try it").on_hover_text("Use its ability, or run from it in a hunt with the game's real speeds");
+                    let now = (self.trying, self.looping);
+                    for (name, to, about) in [
+                        ("Watch", (false, false), "What it does"),
+                        ("Try it", (true, false), "Use its ability, or run from it in a hunt with the game's real speeds"),
+                        ("Loop it", (false, true), "Run around a counter with this ghost behind you, on a real map"),
+                    ] {
+                        if ui.selectable_label(now == to, name).on_hover_text(about).clicked() {
+                            (self.trying, self.looping) = to;
+                        }
+                    }
                 });
                 let wide = ui.available_width().min(620.0);
                 let size = Vec2::new(wide, (wide * 0.42).clamp(150.0, 200.0));
-                let says = if self.trying { self.house.show(ui, x.id, size) } else { crate::haunt::show(ui, x.id, size) };
+                let says = if self.looping { self.ring.small(ui, &g, x.id, size) } else if self.trying { self.house.show(ui, x.id, size) } else { crate::haunt::show(ui, x.id, size) };
                 // Always the same height, so that the page does not jump when the text changes.
                 let room = if wide < 420.0 { 50.0 } else { 34.0 };
                 ui.allocate_ui(Vec2::new(wide, room), |ui| {

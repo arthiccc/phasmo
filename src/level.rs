@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 type V3 = [f32; 3];
@@ -65,6 +66,16 @@ pub struct Floor {
     pub pairs: Vec<Shared>,
     /// Turns metres on the world's x and z axes into a place on the picture: start, x, z.
     pub metres: [[f32; 2]; 3],
+    /// Where one can walk, and what stands there.
+    pub plan: Option<Arc<Plan>>,
+}
+
+/// One storey seen from above.
+#[derive(Debug)]
+pub struct Plan {
+    pub grid: Grid,
+    /// Corners of every wall and piece of furniture, how high its top is above the floor, and whether it is a wall.
+    pub shapes: Vec<([place::P; 4], f32, bool)>,
 }
 
 impl Floor {
@@ -463,7 +474,7 @@ fn parts(boxes: &[Solid], own: &[u8], open: &[bool], width: usize) -> Vec<u8> {
 
 /// Works out one storey. `mine` are the rooms on it. Returns the number and the finished parts of each room,
 /// and the spots that serve two rooms.
-fn furnish(works: &[Work], mine: &[usize], solids: &[Solid], doors: &[Solid]) -> (Vec<(usize, Room)>, Vec<Shared>) {
+fn furnish(works: &[Work], mine: &[usize], solids: &[Solid], doors: &[Solid]) -> (Vec<(usize, Room)>, Vec<Shared>, Plan) {
     let all: Vec<&Work> = mine.iter().map(|i| &works[*i]).collect();
     let edge = |i: usize, high: bool| all.iter().flat_map(|w| &w.boxes).map(|b| if high { b.high[i] } else { b.low[i] }).fold(if high { f32::MIN } else { f32::MAX }, if high { f32::max } else { f32::min });
     let start = [edge(0, false) - 0.7, edge(2, false) - 0.7];
@@ -600,6 +611,15 @@ fn furnish(works: &[Work], mine: &[usize], solids: &[Solid], doors: &[Solid]) ->
         areas.push(Area { boxes: w.areas.clone(), sides, parts: part.iter().copied().max().unwrap_or(0) });
         split.push(part);
     }
+    let mut shapes = Vec::new();
+    for b in solids.iter().filter(|b| !b.bent) {
+        let feet = g.cell([b.centre[0], b.centre[2]]).filter(|i| outer[*i]).map_or(floor, |i| feet[i]);
+        if b.low[1] < feet + 1.5 && b.high[1] > feet + 0.25 && (0..2).all(|k| b.high[k * 2] > start[k] && b.low[k * 2] < start[k] + size[k]) {
+            shapes.push((b.corners, b.high[1] - feet, b.wall));
+        }
+    }
+    // Low things first, so that tall ones are drawn over them.
+    shapes.sort_by(|a, b| a.1.total_cmp(&b.1));
     let (picks, mut shared) = place::solve(&g, &areas, &gates);
     let mut rooms = Vec::new();
     for ((r, w), picks) in all.iter().enumerate().zip(picks) {
@@ -622,7 +642,7 @@ fn furnish(works: &[Work], mine: &[usize], solids: &[Solid], doors: &[Solid]) ->
             room.0 = mine[room.0];
         }
     }
-    (rooms, shared)
+    (rooms, shared, Plan { grid: g, shapes })
 }
 
 #[derive(Clone)]
@@ -776,10 +796,12 @@ pub fn load(data: &Path, number: usize, scripts: &HashMap<i64, String>) -> Res<V
             _ => storeys.push(vec![i]),
         }
     }
-    let (mut done, mut pairs) = (Vec::new(), Vec::new());
+    let (mut done, mut pairs, mut plans_of) = (Vec::new(), Vec::new(), HashMap::new());
     for storey in &mut storeys {
         storey.sort_unstable();
-        let (rooms, shared) = furnish(&works, storey, &solids, &doors);
+        let (rooms, shared, plan) = furnish(&works, storey, &solids, &doors);
+        let plan = Arc::new(plan);
+        plans_of.extend(storey.iter().map(|i| (*i, plan.clone())));
         done.extend(rooms);
         pairs.extend(shared);
     }
@@ -815,7 +837,7 @@ pub fn load(data: &Path, number: usize, scripts: &HashMap<i64, String>) -> Res<V
     let mut views = Vec::new();
     for (name, open, plan, fuse, cursed) in plans {
         let restricted = open.is_some();
-        let mut floors: Vec<Floor> = plan.iter().map(|(sprite, number, _)| Floor { number: *number, sprite: sprite.clone(), markers: Vec::new(), rooms: Vec::new(), pairs: Vec::new(), metres: [[0.0; 2]; 3] }).collect();
+        let mut floors: Vec<Floor> = plan.iter().map(|(sprite, number, _)| Floor { number: *number, sprite: sprite.clone(), markers: Vec::new(), rooms: Vec::new(), pairs: Vec::new(), metres: [[0.0; 2]; 3], plan: None }).collect();
         let mut spots = Vec::new();
         for id in fuse {
             spots.push(Spot { kind: Kind::FuseBox, at: s.position(id)?, label: String::new() });
@@ -864,6 +886,7 @@ pub fn load(data: &Path, number: usize, scripts: &HashMap<i64, String>) -> Res<V
         for floor in &mut floors {
             // Only if both rooms are on this floor and open in this version of the map.
             let here = |n: usize| floor.rooms.iter().any(|r| r.whole == n);
+            floor.plan = floor.rooms.first().and_then(|r| plans_of.get(&r.whole)).cloned();
             floor.pairs = pairs.iter().filter(|p| p.rooms.iter().all(|r| here(r.0))).cloned().collect();
         }
         for (i, floor) in floors.iter_mut().enumerate() {

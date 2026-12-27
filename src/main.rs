@@ -24,6 +24,7 @@ mod myth;
 mod photo;
 mod place;
 mod plain;
+mod ring;
 mod rules;
 mod sound;
 mod sight;
@@ -163,6 +164,8 @@ fn check(dir: &Path) {
         Ok(items) => items.iter().for_each(|i| println!("store: {} {:?}", i.name, i.tiers.iter().map(|t| (t.tier, t.level, t.upgrade, t.cost, t.features.len())).collect::<Vec<_>>())),
         Err(e) => println!("store: failed: {e}"),
     }
+    // PHASMO_LOOP=2 lists every ghost on the third spot of every map.
+    let number: Option<usize> = std::env::var("PHASMO_LOOP").ok().and_then(|v| v.parse().ok());
     for m in &g.maps {
         println!("{}: level {:?}", m.name, m.level);
         let Some(level) = m.level else { continue };
@@ -170,6 +173,14 @@ fn check(dir: &Path) {
             Err(e) => println!("  failed: {e}"),
             Ok(views) => {
                 for v in views {
+                    if !v.restricted {
+                        for (i, r) in ring::all(&v).iter().enumerate().take(if number.is_some() { 99 } else { 8 }) {
+                            println!("  loop {i}: floor {} {}: {:.1} m, {:.2} m high{}, a Spirit needs {:.0} s", r.floor, r.room, r.long, r.top, if r.wall { ", walls" } else { "" }, ring::best(r, 0, 0).time);
+                            if number == Some(i) {
+                                ring::report(r, &g);
+                            }
+                        }
+                    }
                     for f in v.floors {
                         let picture = match level::picture(&g.data, &f.sprite) {
                             Ok(p) => format!("{:?}", p.size),

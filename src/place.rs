@@ -33,6 +33,7 @@ const BOTH: f32 = 0.5;
 const SEEN: f32 = 0.75;
 
 /// One storey of the building, cut into squares.
+#[derive(Debug)]
 pub struct Grid {
     pub origin: P,
     pub step: f32,
@@ -182,10 +183,10 @@ impl Dice {
 }
 
 impl Grid {
-    fn centre(&self, i: usize) -> P {
+    pub fn centre(&self, i: usize) -> P {
         [self.origin[0] + ((i % self.width) as f32 + 0.5) * self.step, self.origin[1] + ((i / self.width) as f32 + 0.5) * self.step]
     }
-    fn cell(&self, p: P) -> Option<usize> {
+    pub fn cell(&self, p: P) -> Option<usize> {
         let x = ((p[0] - self.origin[0]) / self.step).floor();
         let y = ((p[1] - self.origin[1]) / self.step).floor();
         (x >= 0.0 && y >= 0.0 && x < self.width as f32 && y < self.height as f32).then(|| y as usize * self.width + x as usize)
