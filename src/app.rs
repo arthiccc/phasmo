@@ -311,6 +311,15 @@ pub struct App {
     checked: Instant,
     /// The overlay as the player set it, and what it shows now.
     look: Look,
+    /// What is in front, and when that was last looked at.
+    front: crate::sense::Front,
+    looked: Instant,
+    /// Wanted without the game too, to see what it looks like.
+    preview: bool,
+    /// Whether the overlay is on the screen now.
+    showing: bool,
+    /// The game had the screen for itself when it was last in front.
+    alone_seen: bool,
     journal: bool,
     hud: hud::Shared,
 }
@@ -475,7 +484,12 @@ impl App {
             level: get("level").and_then(|s| s.parse().ok()).unwrap_or(0),
             muted: get("muted").is_some_and(|s| s == "true"),
             checked: Instant::now(),
-            look: Look::load(&get("overlay").unwrap_or_default()),
+            look: Look::load(&get("overlay2").unwrap_or_default()),
+            front: Default::default(),
+            looked: Instant::now(),
+            preview: false,
+            showing: false,
+            alone_seen: false,
             journal: false,
             hud: Default::default(),
         }
@@ -511,11 +525,16 @@ impl App {
                     self.measured = Some(60.0 * (n - 1) as f32 / (self.taps[n - 1] - self.taps[0]).as_secs_f32());
                 }
             }
-            Action::Overlay => self.look.mode = self.look.mode.next(),
+            Action::Overlay => {
+                // Without the game the first press shows it.
+                self.look.mode = if self.showing || self.look.mode == Mode::Off { self.look.mode.next() } else { Mode::Full };
+                self.preview = self.look.mode != Mode::Off;
+            }
             Action::Minimap => self.look.map = !self.look.map,
             // It opens the overlay too. Nobody asks for a journal to see nothing.
             Action::Journal => {
-                self.journal = !self.journal || self.look.mode == Mode::Off;
+                self.journal = !self.journal || !self.showing;
+                self.preview = true;
                 if self.look.mode == Mode::Off {
                     self.look.mode = Mode::Full;
                 }
@@ -645,7 +664,7 @@ impl App {
         } else if self.note.is_some() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
-        if self.look.mode != Mode::Off && self.look.map {
+        if self.showing && self.look.map {
             let now = self.map_tab.mini(ctx, g, &g.maps[self.map]).map(std::sync::Arc::new);
             if self.mini.as_ref() != Some(&now) {
                 self.mini = Some(now);
@@ -688,10 +707,8 @@ impl App {
         let tasks = self.board.picked.iter().filter_map(|(k, done)| g.board.side.iter().find(|o| o.kind == *k).map(|o| (o.text.clone(), *done))).collect();
         let note = self.note.as_ref().map(|n| n.0.clone());
         let map = self.mini.clone().filter(|_| self.look.map);
-        let picked = left.iter().find(|x| Some(x.id) == self.selected).or(left.first().filter(|_| left.len() == 1)).map(|x| hud::Picked {
+        let picked = left.iter().take(if left.len() <= 3 { 3 } else { 0 }).find(|x| Some(x.id) == self.selected).or(left.first().filter(|_| left.len() == 1)).map(|x| hud::Picked {
             name: x.name.clone(),
-            speed: speed_text(x.id, factor),
-            hunts: hunt_text(x.id),
             tell: rules::abilities(x.id).first().map_or(String::new(), |a| (*a).to_owned()),
             looping: self.ring.known(x.id, self.map).or_else(|| self.guide.ring.known(x.id, self.map)),
         });
@@ -728,7 +745,7 @@ impl App {
     /// Tells the overlay when something changed. It is only drawn again then, so it costs the game next to nothing.
     fn update_hud(&mut self, ctx: &egui::Context) {
         let now = match &self.state {
-            State::Ready(g) if self.look.mode != Mode::Off => self.hud_now(g),
+            State::Ready(g) if self.showing => self.hud_now(g),
             _ => return,
         };
         if let Ok(mut old) = self.hud.lock() {
@@ -740,17 +757,14 @@ impl App {
     }
 
     fn overlay_menu(&mut self, ui: &mut Ui) {
-        let on = self.look.mode != Mode::Off;
-        let name = RichText::new("In-game overlay").color(if on { GREEN } else { ui.visuals().text_color() });
+        let mut on = if self.front == crate::sense::Front::NoGame { self.showing } else { self.look.mode != Mode::Off };
+        if ui.toggle_value(&mut on, "Overlay").on_hover_text("Comes up by itself over the game. Click to see it now").clicked() {
+            self.look.mode = if on { Mode::Full } else { Mode::Off };
+            self.preview = on;
+        }
         let menu = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        egui::containers::menu::MenuButton::new(name).config(menu).ui(ui, |ui| {
+        egui::containers::menu::MenuButton::new("Overlay settings").config(menu).ui(ui, |ui| {
             ui.set_width(270.0);
-            ui.horizontal(|ui| {
-                for (m, name) in [(Mode::Off, "Off"), (Mode::Full, "Full"), (Mode::Small, "Small")] {
-                    ui.selectable_value(&mut self.look.mode, m, name);
-                }
-                ui.weak("Ctrl+Alt+R");
-            });
             egui::Grid::new("overlay corner").num_columns(2).show(ui, |ui| {
                 for (i, name) in hud::CORNERS.iter().enumerate() {
                     ui.selectable_value(&mut self.look.corner, i, *name);
@@ -767,7 +781,7 @@ impl App {
             ui.checkbox(&mut self.look.ear, "count footsteps in a hunt").on_hover_text("Listens to what your computer plays while the hunt timer runs. Nothing is saved");
             ui.checkbox(&mut self.look.keys, "show the keys");
             ui.separator();
-            ui.weak("Set the game to borderless window. Clicks go through it, so use the keys. It only knows what you mark, it never looks into the game.");
+            ui.weak("Clicks go through it, so use the keys. It only knows what you mark, it never looks into the game.");
         });
     }
 
@@ -1703,7 +1717,10 @@ impl App {
                 self.seek.bar(ui);
             }
             if !self.hotkeys_ok {
-                ui.colored_label(AMBER, "Some hotkeys are taken by another program, the rest work.");
+                ui.colored_label(AMBER, "Some keys are taken. Is another phasmo open? Close it and start this one again.");
+            }
+            if self.front == crate::sense::Front::Alone || self.alone_seen {
+                ui.colored_label(RED, "The overlay cannot show: the game is in exclusive fullscreen. Set it to borderless window.");
             }
             if let State::Ready(g) = &self.state {
                 if g.version == rules::VERSION {
@@ -1747,7 +1764,7 @@ impl eframe::App for App {
         storage.set_string("microphone", self.speech.wanted.clone());
         storage.set_string("lines", self.speech.lines());
         storage.set_string("level", self.level.to_string());
-        storage.set_string("overlay", self.look.saved());
+        storage.set_string("overlay2", self.look.saved());
         storage.set_string("muted", self.muted.to_string());
     }
 
@@ -1758,24 +1775,42 @@ impl eframe::App for App {
 
     /// Runs before every pass, and also while the window is minimized. So keys, beeps and the overlay go on then.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        let before = self.look.mode == Mode::Off;
         self.poll(ctx);
+        let before = self.showing;
+        if self.looked.elapsed() > Duration::from_millis(400) {
+            let now = crate::sense::front();
+            if now == crate::sense::Front::Alone && self.front != now && !self.muted {
+                // It cannot be shown there, but it can be heard.
+                self.sound.alert();
+            }
+            if matches!(now, crate::sense::Front::Alone | crate::sense::Front::Game | crate::sense::Front::NoGame) {
+                self.alone_seen = now == crate::sense::Front::Alone;
+            }
+            (self.front, self.looked) = (now, Instant::now());
+        }
+        // Over the game and over this window, but not over everything else.
+        self.showing = matches!(self.state, State::Ready(_)) && self.look.mode != Mode::Off && match self.front {
+            crate::sense::Front::NoGame => self.preview,
+            crate::sense::Front::Other => false,
+            _ => true,
+        };
         self.with_game(|app, g| {
             app.alerts(g);
             app.senses(ctx, g);
         });
         self.update_hud(ctx);
-        if before != (self.look.mode == Mode::Off) {
+        if before != self.showing {
             // The overlay is opened and closed by a pass of the main window, even a hidden one.
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaintWhileHidden);
         }
+        ctx.request_repaint_after(Duration::from_millis(500));
         if self.smudge.or(self.hunt).or(self.cooldown).or(self.start).is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        if self.look.mode != Mode::Off && matches!(self.state, State::Ready(_)) {
+        if self.showing {
             hud::show(ui.ctx(), &self.hud);
         }
         egui::Panel::top("top").show(ui, |ui| self.top(ui));

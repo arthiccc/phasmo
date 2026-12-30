@@ -38,7 +38,7 @@ impl Mode {
 
 pub const CORNERS: [&str; 4] = ["top left", "top right", "bottom left", "bottom right"];
 
-/// What the player chose. Kept between starts, except whether it is on.
+/// What the player chose. Kept between starts, except its size.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Look {
     pub mode: Mode,
@@ -53,7 +53,7 @@ pub struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { mode: Mode::Off, corner: 0, dark: 0.72, keys: true, map: true, ear: true }
+        Self { mode: Mode::Full, corner: 0, dark: 0.72, keys: true, map: false, ear: true }
     }
 }
 
@@ -62,11 +62,11 @@ impl Look {
         let mut p = s.split(' ');
         let new = Self::default();
         Self {
-            mode: Mode::Off,
+            mode: Mode::Full,
             corner: p.next().and_then(|v| v.parse().ok()).filter(|c| *c < CORNERS.len()).unwrap_or(new.corner),
             dark: p.next().and_then(|v| v.parse().ok()).filter(|d| (0.0..=1.0).contains(d)).unwrap_or(new.dark),
             keys: p.next().is_none_or(|v| v != "false"),
-            map: p.next().is_none_or(|v| v != "false"),
+            map: p.next().is_some_and(|v| v == "true"),
             ear: p.next().is_none_or(|v| v != "false"),
         }
     }
@@ -88,8 +88,6 @@ pub struct Timer {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Picked {
     pub name: String,
-    pub speed: String,
-    pub hunts: String,
     pub tell: String,
     pub looping: Option<String>,
 }
@@ -148,9 +146,6 @@ pub fn show(ctx: &egui::Context, hud: &Shared) {
         .with_resizable(false).with_transparent(true).with_has_shadow(false).with_always_on_top().with_taskbar(false).with_active(false).with_mouse_passthrough(true);
     ctx.show_viewport_deferred(id(), window, move |ui, _| {
         let Ok(now) = hud.lock().map(|h| h.clone()) else { return };
-        if std::env::var_os("PHASMO_OLD").is_none() {
-            appear();
-        }
         let room = ui.max_rect().height();
         let tall = draw(ui, &now).ceil();
         // As large as what it says, so it hides no more of the game than it has to.
@@ -166,23 +161,6 @@ pub fn show(ctx: &egui::Context, hud: &Shared) {
         }
     });
 }
-
-/// Lets clicks through on Windows. Such a window stays invisible there until it is told how solid it is, and the window
-/// library does not do that.
-#[cfg(windows)]
-fn appear() {
-    use windows::core::w;
-    use windows::Win32::Foundation::COLORREF;
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SetLayeredWindowAttributes, LWA_ALPHA};
-    // SAFETY: looks for our own window by its name and changes only that one.
-    unsafe {
-        if let Ok(own) = FindWindowW(None, w!("phasmo overlay")) {
-            let _ = SetLayeredWindowAttributes(own, COLORREF(0), 255, LWA_ALPHA);
-        }
-    }
-}
-#[cfg(not(windows))]
-fn appear() {}
 
 fn corner(n: usize, screen: Vec2, tall: f32) -> Pos2 {
     Pos2::new(if n % 2 == 0 { EDGE } else { screen.x - WIDE - EDGE }, if n < 2 { EDGE } else { screen.y - tall - EDGE })
@@ -214,7 +192,7 @@ fn body(ui: &mut Ui, h: &Hud) {
         many => (format!("{} ghosts left", many.len()), white),
     };
     ui.label(RichText::new(title).size(18.0).strong().color(ink));
-    if (2..=if full { 8 } else { 4 }).contains(&h.left.len()) {
+    if (2..=if full { 6 } else { 4 }).contains(&h.left.len()) {
         ui.label(RichText::new(h.left.join(", ")).size(13.5).color(white));
     }
     if full {
@@ -246,11 +224,11 @@ fn body(ui: &mut Ui, h: &Hud) {
         }
     }
     if let (Some(p), true) = (&h.picked, full) {
-        let line = ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.0), egui::Sense::hover()).0;
-        ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, Color32::from_white_alpha(35)));
-        ui.label(RichText::new(&p.name).size(15.5).strong().color(PURPLE));
-        ui.label(RichText::new(format!("{} m/s, hunts at {}", p.speed, p.hunts)).size(13.0).color(white));
-        ui.label(RichText::new(&p.tell).size(13.0).color(white));
+        // One line. The rest is in the journal.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(&p.name).size(13.5).strong().color(PURPLE));
+            ui.label(RichText::new(&p.tell).size(13.0).color(white));
+        });
         if let Some(l) = &p.looping {
             ui.label(RichText::new(l).size(13.0).color(GREEN));
         }
@@ -262,10 +240,7 @@ fn body(ui: &mut Ui, h: &Hud) {
         }
     }
     if full && h.look.keys {
-        ui.add_space(2.0);
-        for line in ["F1 hunt   F2 hunt over   F3 incense   F4 step", "Ctrl+Alt:  R size/off   4 next ghost   5 rule out", "Ctrl+Alt:  O read objectives   M map   N next floor", "Ctrl+Alt:  J journal"] {
-            ui.label(RichText::new(line).size(11.5).color(Color32::from_gray(140)));
-        }
+        ui.label(RichText::new("Ctrl+Alt + R size/off, J journal, M map, O board").size(11.5).color(Color32::from_gray(140)));
     }
 }
 
@@ -307,7 +282,7 @@ fn journal(ui: &mut Ui, h: &Hud, j: &Journal) {
     }
     ui.spacing_mut().item_spacing.y = 5.0;
     ui.add_space(4.0);
-    for t in &j.tells {
+    for t in j.tells.iter().take(3) {
         ui.label(RichText::new(format!("- {t}")).size(13.0).color(white));
     }
     if h.look.keys {
@@ -399,9 +374,9 @@ mod tests {
 
     #[test]
     fn look_survives_a_restart() {
-        let a = Look { mode: Mode::Full, corner: 3, dark: 0.4, keys: false, map: false, ear: true };
-        // It never starts switched on.
-        assert_eq!(Look::load(&a.saved()), Look { mode: Mode::Off, ..a });
+        let a = Look { mode: Mode::Small, corner: 3, dark: 0.4, keys: false, map: false, ear: true };
+        // It always starts ready for the game, and full.
+        assert_eq!(Look::load(&a.saved()), Look { mode: Mode::Full, ..a });
         assert_eq!(Look::load("9 7 what"), Look::default());
         assert_eq!(Look::load(""), Look::default());
     }

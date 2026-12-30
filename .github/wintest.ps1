@@ -24,26 +24,27 @@ function Shot($name) {
   for ($p=0; $p -lt $t.Length; $p+=4000) { Write-Output "IMG $name $($t.Substring($p, [Math]::Min(4000, $t.Length-$p)))" }
 }
 function Tell($what) {
-  $h = [U]::FindWindow($null, "phasmo overlay"); $r = New-Object U+R; [void][U]::GetWindowRect($h, [ref]$r)
+  $h = [U]::FindWindow([NullString]::Value, "phasmo overlay"); $r = New-Object U+R; [void][U]::GetWindowRect($h, [ref]$r)
   $f = New-Object Text.StringBuilder 100; [void][U]::GetWindowText([U]::GetForegroundWindow(), $f, 100)
   Write-Output "SAY $what overlay=$h visible=$([U]::IsWindowVisible($h)) ex=$('{0:x}' -f [U]::GetWindowLong($h,-20)) rect=$($r.l),$($r.t),$($r.r),$($r.b) front=$f"
 }
-foreach ($way in "old","new") {
-  if ($way -eq "old") { $env:PHASMO_OLD = "1" } else { Remove-Item Env:PHASMO_OLD }
-  $p = Start-Process target/release/phasmo.exe -ArgumentList sample -PassThru -RedirectStandardError "err_$way.txt"
-  Start-Sleep 8
-  Shot "${way}_main"
-  $game = Start-Process pwsh -PassThru -ArgumentList '-Command', 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $f = New-Object Windows.Forms.Form; $f.Text="fakegame"; $f.FormBorderStyle="None"; $f.WindowState="Maximized"; $f.BackColor=[Drawing.Color]::SaddleBrown; $f.Add_Shown({$f.Activate()}); [Windows.Forms.Application]::Run($f)'
-  Start-Sleep 6
-  Tell "$way before"
-  Press @(0x11,0x12,0x52); Start-Sleep 4
-  Tell "$way behind"; Shot "${way}_behind"
-  Press @(0x11,0x12,0x4A); Start-Sleep 2; Shot "${way}_journal"
-  Press @(0x11,0x12,0x52); Press @(0x11,0x12,0x52); Start-Sleep 2; Tell "$way off"
-  [void][U]::ShowWindow([U]::FindWindow($null, "phasmo"), 6); Start-Sleep 2
-  Press @(0x11,0x12,0x52); Start-Sleep 4
-  Tell "$way minimized"; Shot "${way}_minimized"
-  Write-Output "SAY exited=$($p.HasExited)"
-  Stop-Process $p, $game -Force -ErrorAction SilentlyContinue; Start-Sleep 2
-  Get-Content "err_$way.txt" | ForEach-Object { "ERR $_" }
-}
+
+$env:PHASMO_SAMPLE = "1"
+$p = Start-Process target/release/phasmo.exe -ArgumentList sample -PassThru -RedirectStandardError err.txt
+Start-Sleep 8
+Tell "no game"
+$code = 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $f = New-Object Windows.Forms.Form; $f.Text="Phasmophobia"; $f.FormBorderStyle="None"; $f.StartPosition="Manual"; $f.Bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.BackColor=[Drawing.Color]::SaddleBrown; $f.Add_Shown({$f.Activate()}); [Windows.Forms.Application]::Run($f)'
+$game = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))
+Start-Sleep 7
+Tell "game open, no key pressed"; Shot "auto"
+Press @(0x70); Press @(0x11,0x12,0x31); Start-Sleep 1; Shot "hunt"
+Press @(0x11,0x12,0x4A); Start-Sleep 2; Shot "journal"
+Press @(0x11,0x12,0x4A)
+[void][U]::ShowWindow([U]::FindWindow([NullString]::Value, "phasmo"), 6); Start-Sleep 3
+Tell "phasmo minimized"
+Press @(0x11,0x12,0x52); Press @(0x11,0x12,0x52); Start-Sleep 2; Tell "switched off"
+Press @(0x11,0x12,0x52); Start-Sleep 2; Tell "on again"; Shot "again"
+$n = Start-Process notepad -PassThru; Start-Sleep 4; Tell "other window in front"
+Write-Output "SAY exited=$($p.HasExited)"
+Stop-Process $p, $game, $n -Force -ErrorAction SilentlyContinue
+Get-Content err.txt | ForEach-Object { "ERR $_" }
