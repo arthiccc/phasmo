@@ -48,6 +48,9 @@ enum Action {
     Overlay,
     NextGhost,
     RuleOut,
+    ReadBoard,
+    Minimap,
+    NextFloor,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -85,7 +88,7 @@ const EVIDENCE_KEYS: [(Code, Key, &str); 7] = [
 /// The overlay's own keys, with Ctrl+Alt like the evidence. Not the F keys: graphics drivers like to take those, and
 /// Alt+F4 closes the game.
 // alt+f4 is not a feature. ask me how i know
-const OVERLAY_KEYS: [(Action, Code); 3] = [(Action::Overlay, Code::KeyR), (Action::NextGhost, Code::Digit4), (Action::RuleOut, Code::Digit5)];
+const OVERLAY_KEYS: [(Action, Code); 6] = [(Action::ReadBoard, Code::KeyO), (Action::Minimap, Code::KeyM), (Action::NextFloor, Code::KeyN), (Action::Overlay, Code::KeyR), (Action::NextGhost, Code::Digit4), (Action::RuleOut, Code::Digit5)];
 
 enum Pressed {
     Do(Action),
@@ -127,6 +130,8 @@ const HELP: [(&str, &[(&str, &str)]); 6] = [
         ("Ctrl+Alt+R", "overlay: full, small, off"),
         ("Ctrl+Alt+4", "overlay: next ghost that is left"),
         ("Ctrl+Alt+5", "rule that ghost out"),
+        ("Ctrl+Alt+O", "read the objectives off the board on the screen"),
+        ("Ctrl+Alt+M / N", "overlay: map on or off / next floor"),
     ]),
     ("In this window", &[
         ("1 2 3 Q E Z `", "evidence, in the order of the list"),
@@ -265,8 +270,15 @@ pub struct App {
     hunt: Option<Instant>,
     cooldown: Option<Instant>,
     taps: Vec<Instant>,
-    /// Steps per minute of a 1.7 m/s ghost, measured by the user.
-    step_base: Option<f32>,
+    /// Steps a minute, the last that were tapped or heard.
+    measured: Option<f32>,
+    /// Listens during a hunt.
+    ear: Option<crate::sense::Ear>,
+    /// The board while it is being read, and a word for the overlay with the time it was said.
+    board_read: Option<crate::tabs::Slot<Vec<crate::read::Word>>>,
+    note: Option<(String, Instant)>,
+    /// The minimap that is shown. Kept, since making it takes longer than comparing it.
+    mini: Option<Result<std::sync::Arc<crate::tabs::Mini>, String>>,
     /// Speed of the played footsteps, in m/s.
     play_speed: f32,
     playing: bool,
@@ -418,7 +430,11 @@ impl App {
             hunt: None,
             cooldown: None,
             taps: Vec::new(),
-            step_base: get("step_base").and_then(|s| s.parse().ok()),
+            measured: None,
+            ear: None,
+            board_read: None,
+            note: None,
+            mini: None,
             play_speed: rules::BASE_SPEED,
             playing: false,
             compact: false,
@@ -456,6 +472,9 @@ impl App {
                 self.cursed = action == Action::CursedHunt;
                 self.hunt = Some(now);
                 self.cooldown = None;
+                // A new hunt is a new count.
+                self.taps.clear();
+                self.measured = None;
             }
             Action::Cooldown => {
                 self.cooldown = Some(now);
@@ -469,10 +488,16 @@ impl App {
                 if self.taps.len() > 12 {
                     self.taps.remove(0);
                 }
+                let n = self.taps.len();
+                if n >= 4 {
+                    self.measured = Some(60.0 * (n - 1) as f32 / (self.taps[n - 1] - self.taps[0]).as_secs_f32());
+                }
             }
             Action::Overlay => self.look.mode = self.look.mode.next(),
+            Action::Minimap => self.look.map = !self.look.map,
+            Action::NextFloor => self.map_tab.next_floor(),
             // These need the game's data, so poll does them.
-            Action::NextGhost | Action::RuleOut => {}
+            Action::NextGhost | Action::RuleOut | Action::ReadBoard => {}
             Action::Reset => {
                 self.marks = Default::default();
                 self.hunt_sanity = None;
@@ -485,6 +510,7 @@ impl App {
                 self.board.clear();
                 (self.smudge, self.hunt, self.cooldown) = (None, None, None);
                 self.taps.clear();
+                (self.measured, self.note) = (None, None);
                 (self.blood_moon, self.cursed) = (false, false);
             }
         }
@@ -496,6 +522,10 @@ impl App {
             if e.state == HotKeyState::Pressed {
                 match hotkeys().into_iter().find(|k| k.0.id() == e.id).map(|k| k.1) {
                     Some(Pressed::Do(a @ (Action::NextGhost | Action::RuleOut))) => self.with_game(|app, g| app.step_ghost(g, a == Action::RuleOut)),
+                    Some(Pressed::Do(Action::ReadBoard)) if self.board_read.is_none() => {
+                        self.say("reading the board...");
+                        self.board_read = Some(crate::tabs::Slot::start(ctx, crate::sense::screen));
+                    }
                     Some(Pressed::Do(a)) => self.act(a),
                     Some(Pressed::Evidence(i)) => self.marks[i] = next_mark(self.marks[i]),
                     None => {}
@@ -548,6 +578,56 @@ impl App {
         };
     }
 
+    /// A word in the overlay that goes away by itself.
+    fn say(&mut self, what: impl Into<String>) {
+        self.note = Some((what.into(), Instant::now()));
+    }
+
+    /// Everything that goes on by itself: the ear, the board and the minimap.
+    fn senses(&mut self, ctx: &egui::Context, g: &Game) {
+        // Only from the start of a hunt until shortly after its end.
+        let over = self.timer_steps(g)[2].2.last().map_or(0.0, |s| s.0) + 5.0;
+        let hunted = self.look.ear && self.hunt.is_some_and(|t| t.elapsed().as_secs_f32() < over);
+        match (hunted, self.ear.is_some()) {
+            (true, false) => self.ear = Some(crate::sense::Ear::new(ctx)),
+            (false, true) => self.ear = None,
+            _ => {}
+        }
+        if let Some(Ok(Some(b))) = self.ear.as_ref().map(|e| e.heard()) {
+            self.measured = Some(b);
+        }
+        if let Some(done) = self.board_read.as_mut().and_then(|s| s.poll().map(|r| r.as_ref().map(|w| crate::read::objectives(w, &g.board)).map_err(|e| e.clone()))) {
+            self.board_read = None;
+            match done {
+                Ok(found) if found.is_empty() => self.say("no objectives found. Stand close to the board, look straight at it and try again"),
+                Ok(found) => {
+                    let n = found.len();
+                    // What was read before stays when only a part is on the screen now.
+                    let old: Vec<(i32, bool)> = if n >= 3 { self.board.picked.iter().filter(|p| found.contains(&p.0)).copied().collect() } else { self.board.picked.clone() };
+                    self.board.picked = old;
+                    for kind in found {
+                        if self.board.picked.len() < 3 && !self.board.picked.iter().any(|p| p.0 == kind) {
+                            self.board.picked.push((kind, false));
+                        }
+                    }
+                    self.say(if n == 1 { "read 1 objective".to_owned() } else { format!("read {n} objectives") });
+                }
+                Err(e) => self.say(e),
+            }
+        }
+        if self.note.as_ref().is_some_and(|n| n.1.elapsed() > Duration::from_secs(6)) {
+            self.note = None;
+        } else if self.note.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        if self.look.mode != Mode::Off && self.look.map {
+            let now = self.map_tab.mini(ctx, g, &g.maps[self.map]).map(std::sync::Arc::new);
+            if self.mini.as_ref() != Some(&now) {
+                self.mini = Some(now);
+            }
+        }
+    }
+
     /// What the overlay shows right now.
     fn hud_now(&self, g: &Game) -> Hud {
         let left = self.remaining(g);
@@ -571,13 +651,18 @@ impl App {
                 part: next.map_or(0.0, |s| (((s.0 - t) / (s.0 - from)) * 100.0).ceil() / 100.0),
             })
         }).collect();
-        let steps = self.bpm().map(|b| match self.step_base {
-            Some(base) => {
-                let v = rules::BASE_SPEED * b / base;
-                (format!("{v:.2} m/s"), Some(left.iter().filter(|x| speed_fits(x.id, v, factor)).map(|x| x.name.clone()).collect()))
-            }
-            None => (format!("{b:.0} steps/min"), None),
+        let steps = self.bpm().map(|b| {
+            let v = rules::speed_of_steps(b);
+            let own = rules::OWN_STEPS.iter().any(|s| (b * s / 60.0 - 1.0).abs() < 0.03);
+            (format!("{v:.2} m/s"), left.iter().filter(|x| speed_fits(x.id, v, factor)).map(|x| x.name.clone()).collect(), own)
         });
+        let ear = self.ear.as_ref().map(|e| match e.heard() {
+            Ok(_) => "listening for its steps, stand still".to_owned(),
+            Err(e) => format!("cannot listen: {e}"),
+        });
+        let tasks = self.board.picked.iter().filter_map(|(k, done)| g.board.side.iter().find(|o| o.kind == *k).map(|o| (o.text.clone(), *done))).collect();
+        let note = self.note.as_ref().map(|n| n.0.clone());
+        let map = self.mini.clone().filter(|_| self.look.map);
         let picked = left.iter().find(|x| Some(x.id) == self.selected).or(left.first().filter(|_| left.len() == 1)).map(|x| hud::Picked {
             name: x.name.clone(),
             speed: speed_text(x.id, factor),
@@ -585,7 +670,7 @@ impl App {
             tell: rules::abilities(x.id).first().map_or(String::new(), |a| (*a).to_owned()),
             looping: self.ring.known(x.id, self.map).or_else(|| self.guide.ring.known(x.id, self.map)),
         });
-        Hud { look: self.look.clone(), clues, left: left.iter().map(|x| x.name.clone()).collect(), timers, steps, picked }
+        Hud { look: self.look.clone(), clues, left: left.iter().map(|x| x.name.clone()).collect(), timers, steps, ear, tasks, note, map, picked }
     }
 
     /// Tells the overlay when something changed. It is only drawn again then, so it costs the game next to nothing.
@@ -626,6 +711,8 @@ impl App {
                 ui.label("dark");
                 ui.add(egui::Slider::new(&mut self.look.dark, 0.0..=1.0).show_value(false));
             });
+            ui.checkbox(&mut self.look.map, "minimap (Ctrl+Alt+M, floors with N)").on_hover_text("The map you picked in phasmo. It cannot show where you or the ghost are");
+            ui.checkbox(&mut self.look.ear, "count footsteps in a hunt").on_hover_text("Listens to what your computer plays while the hunt timer runs. Nothing is saved");
             ui.checkbox(&mut self.look.keys, "show the keys");
             ui.separator();
             ui.weak("Set the game to borderless window. Clicks go through it, so use the keys. It only knows what you mark, it never looks into the game.");
@@ -852,9 +939,9 @@ impl App {
         self.help = open;
     }
 
+    /// Steps a minute, tapped or heard, whichever was last.
     fn bpm(&self) -> Option<f32> {
-        let n = self.taps.len();
-        (n >= 4).then(|| 60.0 * (n - 1) as f32 / (self.taps[n - 1] - self.taps[0]).as_secs_f32())
+        self.measured
     }
 
     /// Every timer with its steps: seconds since the start, and what they mean.
@@ -1037,25 +1124,20 @@ impl App {
             };
         });
         if let Some(b) = self.bpm() {
-            if let Some(base) = self.step_base {
-                ui.label(format!("about {:.2} m/s", rules::BASE_SPEED * b / base));
-            }
-            if ui.button(format!("This is a {:.2} m/s ghost", rules::BASE_SPEED * factor))
-                .on_hover_text("Calibrates the tool. Use it once, on a normal ghost that does not see you.").clicked() {
-                self.step_base = Some(b / factor);
+            let v = rules::speed_of_steps(b);
+            ui.label(RichText::new(format!("{v:.2} m/s")).size(18.0).strong().color(AMBER)).on_hover_text("From the game's own timing of ghost steps. Can be about 5% off");
+            if v > rules::SIGHT_MAX * rules::BASE_SPEED * factor * 1.05 {
+                ui.weak("faster than a normal ghost that sees you");
             }
         }
-        let Some(base) = self.step_base else {
-            ui.weak("Not calibrated yet, so it cannot show m/s or play steps.");
-            return;
-        };
+        ui.checkbox(&mut self.look.ear, "Count them by itself in a hunt").on_hover_text("Listens to what your computer plays while the hunt timer runs, and looks for steps. Nothing is saved. Stand still, or it counts your own.");
         let mut changed = false;
         ui.horizontal(|ui| {
             changed |= ui.toggle_value(&mut self.playing, "Play steps at").changed();
             changed |= ui.add(egui::Slider::new(&mut self.play_speed, 0.4..=3.0).step_by(0.05).suffix(" m/s")).changed();
         });
         if changed {
-            self.sound.steps(self.playing.then_some(base * self.play_speed / rules::BASE_SPEED));
+            self.sound.steps(self.playing.then(|| rules::steps_of_speed(self.play_speed)));
         }
     }
 
@@ -1615,9 +1697,6 @@ impl eframe::App for App {
         storage.set_string("level", self.level.to_string());
         storage.set_string("overlay", self.look.saved());
         storage.set_string("muted", self.muted.to_string());
-        if let Some(b) = self.step_base {
-            storage.set_string("step_base", b.to_string());
-        }
     }
 
     /// See-through where the overlay shows nothing. The main window paints all of itself.
@@ -1629,7 +1708,10 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let before = self.look.mode == Mode::Off;
         self.poll(ctx);
-        self.with_game(|app, g| app.alerts(g));
+        self.with_game(|app, g| {
+            app.alerts(g);
+            app.senses(ctx, g);
+        });
         self.update_hud(ctx);
         if before != (self.look.mode == Mode::Off) {
             // The overlay is opened and closed by a pass of the main window, even a hidden one.
@@ -1726,10 +1808,10 @@ mod tests {
     #[test]
     fn hotkeys_do_not_clash() {
         let mut ids: Vec<u32> = hotkeys().iter().map(|k| k.0.id()).collect();
-        assert_eq!(ids.len(), 21);
+        assert_eq!(ids.len(), 24);
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 21);
+        assert_eq!(ids.len(), 24);
     }
 
     #[test]

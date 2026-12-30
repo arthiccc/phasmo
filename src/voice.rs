@@ -599,6 +599,32 @@ pub fn check(data: &Path, scripts: &HashMap<i64, String>) {
 
 #[cfg(test)]
 mod tests {
+    /// Needs the game: PHASMO_GAME=folder. Plays the ghost's real steps at known speeds.
+    #[test]
+    fn hears_the_real_footsteps() {
+        let Ok(dir) = std::env::var("PHASMO_GAME") else { return };
+        let data = Path::new(&dir).join("Phasmophobia_Data");
+        let scripts = crate::game::script_names(&data).unwrap();
+        for kind in [Kind::StepWood, Kind::StepCarpet] {
+            let clips: Vec<Vec<f32>> = clips(&data, &scripts, kind).unwrap().iter().filter_map(|c| {
+                let raw = load(&data, c).ok()?;
+                let (channels, rate) = (raw[22] as usize, u32::from_le_bytes(raw[24..28].try_into().unwrap()));
+                let all: Vec<f32> = raw[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+                let one: Vec<f32> = all.chunks(channels).map(|c| c.iter().sum::<f32>() / channels as f32).collect();
+                Some((0..one.len() * 48000 / rate as usize).map(|i| one[i * rate as usize / 48000]).collect())
+            }).collect();
+            println!("{kind:?}: {} clips", clips.len());
+            for hiss in [0.002, 0.03] {
+                for want in [0.45f32, 0.7, 1.0, 1.2, 1.53, 1.7, 1.9, 2.25, 2.5, 2.8, 3.0, 3.45] {
+                    let all: Vec<Option<f32>> = (1..=20).map(|seed| crate::steps::tests::hear(&crate::steps::tests::haunt(want, 9.0, hiss, seed, &clips)).map(crate::rules::speed_of_steps)).collect();
+                    let got: Vec<f32> = all.iter().flatten().copied().collect();
+                    let mean = got.iter().sum::<f32>() / got.len() as f32;
+                    let worst = got.iter().map(|g| (g / want - 1.0).abs()).fold(0.0, f32::max);
+                    println!("  hiss {hiss}: {want} m/s heard {}x of 20, mean {mean:.2}, worst {:.0}% off", got.len(), worst * 100.0);
+                }
+            }
+        }
+    }
     use super::*;
 
     #[test]

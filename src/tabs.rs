@@ -189,11 +189,108 @@ impl Default for MapTab {
     }
 }
 
+/// Gets the picture of a floor ready to draw. Says so when it is not.
+fn paint(pictures: &mut HashMap<Sprite, Slot<Picture>>, textures: &mut HashMap<Sprite, egui::TextureHandle>, ctx: &egui::Context, g: &Game, key: &Sprite) -> Option<String> {
+    let slot = pictures.entry(key.clone()).or_insert_with(|| {
+        let (data, sprite) = (g.data.clone(), key.clone());
+        Slot::start(ctx, move || level::picture(&data, &sprite).map_err(|e| e.to_string()))
+    });
+    if textures.contains_key(key) {
+        return None;
+    }
+    match slot.poll() {
+        None => Some("loading the picture...".to_owned()),
+        Some(Err(e)) => Some(format!("The picture could not be read ({e}). Showing the rooms from the level instead.")),
+        Some(Ok(p)) => {
+            let image = egui::ColorImage::from_rgba_unmultiplied(p.size, &p.rgba);
+            textures.insert(key.clone(), ctx.load_texture("map", image, egui::TextureOptions::LINEAR));
+            None
+        }
+    }
+}
+
+/// A floor made small for the overlay.
+pub struct Mini {
+    /// Map, open part, floor, and whether it has its picture. The same for the same drawing.
+    key: (usize, usize, usize, bool),
+    pub name: String,
+    pub texture: Option<egui::TextureHandle>,
+    /// Width by height of the whole picture.
+    pub shape: Vec2,
+    /// The part of the picture that has rooms on it.
+    pub part: Rect,
+    pub rooms: Vec<[[f32; 2]; 4]>,
+    pub labels: Vec<([f32; 2], String)>,
+    pub marks: Vec<([f32; 2], &'static str, Color32)>,
+}
+
+impl std::fmt::Debug for Mini {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "map {:?}", self.key)
+    }
+}
+
+impl PartialEq for Mini {
+    fn eq(&self, o: &Self) -> bool {
+        self.key == o.key
+    }
+}
+
 fn floor_name(n: i32) -> String {
     if n == 0 { "Basement".into() } else { format!("Floor {n}") }
 }
 
 impl MapTab {
+    /// Starts reading a level, if it is not the one that is open.
+    fn open(&mut self, ctx: &egui::Context, g: &Game, number: usize) {
+        if self.level.as_ref().is_none_or(|l| l.0 != number) {
+            let (data, scripts) = (g.data.clone(), g.scripts.clone());
+            let slot = Slot::start(ctx, move || level::load(&data, number, &scripts).map_err(|e| e.to_string()));
+            self.level = Some((number, slot));
+            self.pictures.clear();
+            self.textures.clear();
+            (self.view, self.floor, self.zoom, self.shift) = (0, usize::MAX, 1.0, Vec2::ZERO);
+        }
+    }
+
+    /// One floor up, and from the top to the lowest.
+    pub fn next_floor(&mut self) {
+        self.floor = if self.floor.saturating_add(1) >= self.floors { 0 } else { self.floor + 1 };
+        (self.zoom, self.shift) = (1.0, Vec2::ZERO);
+    }
+
+    /// The floor that is open, for the overlay. Or what it is waiting for.
+    // you are here. (we dont know where here is)
+    pub fn mini(&mut self, ctx: &egui::Context, g: &Game, map: &Map) -> Result<Mini, String> {
+        let number = map.level.ok_or("no file for this map")?;
+        self.open(ctx, g, number);
+        let views = match self.level.as_mut().and_then(|l| l.1.poll()) {
+            None => return Err("reading the map...".into()),
+            Some(Err(e)) => return Err(format!("could not read this map: {e}")),
+            Some(Ok(v)) => v,
+        };
+        let usable: Vec<&View> = views.iter().filter(|v| v.restricted == map.restricted).collect();
+        self.view = if self.view < usable.len() { self.view } else { 0 };
+        let floors = &usable.get(self.view).ok_or("the game has no map for this")?.floors;
+        self.floors = floors.len();
+        if self.floor >= floors.len() {
+            self.floor = (0..floors.len()).rev().max_by_key(|i| floors[*i].rooms.len()).unwrap_or(0);
+        }
+        let floor = floors.get(self.floor).ok_or("this map has no floors")?;
+        paint(&mut self.pictures, &mut self.textures, ctx, g, &floor.sprite);
+        let texture = self.textures.get(&floor.sprite).cloned();
+        let rooms: Vec<[[f32; 2]; 4]> = floor.rooms.iter().flat_map(|r| &r.outline).map(|b| b.map(|p| floor.on_picture(p))).collect();
+        let labels: Vec<_> = floor.markers.iter().filter(|m| m.kind == Kind::Room).map(|m| (m.at, m.label.clone())).collect();
+        let marks: Vec<_> = floor.markers.iter().filter(|m| m.kind != Kind::Room && self.shown[m.kind as usize]).map(|m| (m.at, letter(m.kind), colour(m.kind))).collect();
+        let mut part = Rect::NOTHING;
+        for p in rooms.iter().flatten().chain(labels.iter().map(|l| &l.0)).chain(marks.iter().map(|m| &m.0)) {
+            part.extend_with(Pos2::new(p[0], p[1]));
+        }
+        let part = part.expand(0.02).intersect(Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)));
+        let shape = texture.as_ref().map_or(Vec2::new(16.0, 9.0), |t| t.resolution_vec2());
+        Ok(Mini { key: (number, self.view, self.floor, texture.is_some()), name: floor_name(floor.number), texture, shape, part, rooms, labels, marks })
+    }
+
     /// Goes up or down. Floors are stored from the lowest.
     pub fn floor(&mut self, by: isize) {
         self.floor = self.floor.saturating_add_signed(by).min(self.floors.saturating_sub(1));
@@ -222,14 +319,7 @@ impl MapTab {
             ui.colored_label(RED, "This map's level file was not found.");
             return;
         };
-        if self.level.as_ref().is_none_or(|l| l.0 != number) {
-            let (data, scripts) = (g.data.clone(), g.scripts.clone());
-            let slot = Slot::start(ui.ctx(), move || level::load(&data, number, &scripts).map_err(|e| e.to_string()));
-            self.level = Some((number, slot));
-            self.pictures.clear();
-            self.textures.clear();
-            (self.view, self.floor, self.zoom, self.shift) = (0, usize::MAX, 1.0, Vec2::ZERO);
-        }
+        self.open(ui.ctx(), g, number);
         let Some((_, slot)) = &mut self.level else { return };
         let views = match slot.poll() {
             None => {
@@ -340,23 +430,8 @@ impl MapTab {
             ui.label("\n");
         }
 
-        let (data, key) = (g.data.clone(), floor.sprite.clone());
-        let slot = self.pictures.entry(key.clone()).or_insert_with(|| {
-            let sprite = key.clone();
-            Slot::start(ui.ctx(), move || level::picture(&data, &sprite).map_err(|e| e.to_string()))
-        });
-        let mut note = None;
-        if !self.textures.contains_key(&key) {
-            match slot.poll() {
-                None => note = Some("loading the picture...".to_owned()),
-                Some(Err(e)) => note = Some(format!("The picture could not be read ({e}). Showing the rooms from the level instead.")),
-                Some(Ok(p)) => {
-                    let image = egui::ColorImage::from_rgba_unmultiplied(p.size, &p.rgba);
-                    self.textures.insert(key.clone(), ui.ctx().load_texture("map", image, egui::TextureOptions::LINEAR));
-                }
-            }
-        }
-        if let Some(n) = note {
+        let key = floor.sprite.clone();
+        if let Some(n) = paint(&mut self.pictures, &mut self.textures, ui.ctx(), g, &key) {
             ui.weak(n);
         }
 

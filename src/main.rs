@@ -12,6 +12,7 @@ mod dump;
 mod ear;
 mod find;
 mod seek;
+mod sense;
 mod flow;
 mod game;
 mod gear;
@@ -25,11 +26,14 @@ mod myth;
 mod photo;
 mod place;
 mod plain;
+mod read;
 mod ring;
 mod rules;
 mod sound;
 mod sight;
 mod speech;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod steps;
 mod tally;
 mod tabs;
 mod unity;
@@ -162,6 +166,7 @@ fn check(dir: &Path) {
     voice::check(&g.data, &g.scripts);
     photo::check(&g.data);
     println!("board: {} side objectives, ghost {:?}, bone {:?}", g.board.side.len(), g.board.ghost, g.board.bone);
+    g.board.side.iter().for_each(|o| println!("  objective {}: {}", o.kind, o.text));
     match &g.store {
         Ok(items) => items.iter().for_each(|i| println!("store: {} {:?}", i.name, i.tiers.iter().map(|t| (t.tier, t.level, t.upgrade, t.cost, t.features.len())).collect::<Vec<_>>())),
         Err(e) => println!("store: failed: {e}"),

@@ -3,6 +3,7 @@
 //! you tell it. Clicks go through it and it never takes the focus, so all of it works by key.
 // a sticky note on ur monitor, but haunted
 use crate::rules::Mark;
+use crate::tabs::Mini;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 use std::sync::{Arc, Mutex};
 
@@ -45,11 +46,14 @@ pub struct Look {
     /// How dark the paper behind the text is, 0 to 1.
     pub dark: f32,
     pub keys: bool,
+    pub map: bool,
+    /// Listen for footsteps during a hunt.
+    pub ear: bool,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { mode: Mode::Off, corner: 0, dark: 0.72, keys: true }
+        Self { mode: Mode::Off, corner: 0, dark: 0.72, keys: true, map: true, ear: true }
     }
 }
 
@@ -62,10 +66,12 @@ impl Look {
             corner: p.next().and_then(|v| v.parse().ok()).filter(|c| *c < CORNERS.len()).unwrap_or(new.corner),
             dark: p.next().and_then(|v| v.parse().ok()).filter(|d| (0.0..=1.0).contains(d)).unwrap_or(new.dark),
             keys: p.next().is_none_or(|v| v != "false"),
+            map: p.next().is_none_or(|v| v != "false"),
+            ear: p.next().is_none_or(|v| v != "false"),
         }
     }
     pub fn saved(&self) -> String {
-        format!("{} {:.2} {}", self.corner, self.dark, self.keys)
+        format!("{} {:.2} {} {} {}", self.corner, self.dark, self.keys, self.map, self.ear)
     }
 }
 
@@ -96,8 +102,15 @@ pub struct Hud {
     pub clues: Vec<(&'static str, &'static str, Color32, Mark, bool)>,
     pub left: Vec<String>,
     pub timers: Vec<Timer>,
-    /// The measured footsteps, and the ghosts they fit. Those are not known before the steps were calibrated once.
-    pub steps: Option<(String, Option<Vec<String>>)>,
+    /// The measured footsteps, the ghosts they fit, and whether they could be your own.
+    pub steps: Option<(String, Vec<String>, bool)>,
+    /// What the ear is doing while there is nothing to show.
+    pub ear: Option<String>,
+    pub tasks: Vec<(String, bool)>,
+    /// A word about the last key, such as what was read off the board.
+    pub note: Option<String>,
+    /// The minimap, or why there is none yet.
+    pub map: Option<Result<Arc<Mini>, String>>,
     pub picked: Option<Picked>,
 }
 
@@ -166,17 +179,27 @@ fn body(ui: &mut Ui, h: &Hud) {
     for t in &h.timers {
         timer(ui, t);
     }
-    if let Some((speed, fits)) = &h.steps {
+    if let Some((speed, fits, own)) = &h.steps {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(speed).size(17.0).strong().color(AMBER));
-            let who = match fits.as_deref() {
-                None => "calibrate steps in phasmo once to see m/s".to_owned(),
-                Some([]) => "fits none, or it sees you".to_owned(),
-                Some(f) if f.len() <= 5 => f.join(", "),
-                Some(f) => format!("fits {} ghosts", f.len()),
+            let who = match &fits[..] {
+                [] => "fits none, or it sees you".to_owned(),
+                f if f.len() <= 5 => f.join(", "),
+                f => format!("fits {} ghosts", f.len()),
             };
-            ui.label(RichText::new(who).size(13.0).color(dim));
+            ui.label(RichText::new(if *own { format!("{who}. Or your own steps: stand still") } else { who }).size(13.0).color(dim));
         });
+    } else if let Some(e) = &h.ear {
+        ui.label(RichText::new(e).size(13.0).color(dim));
+    }
+    if let Some(n) = &h.note {
+        ui.label(RichText::new(n).size(13.0).color(AMBER));
+    }
+    if full {
+        for (text, done) in &h.tasks {
+            let t = RichText::new(format!("- {text}")).size(13.0);
+            ui.label(if *done { t.strikethrough().color(dim) } else { t.color(white) });
+        }
     }
     if let (Some(p), true) = (&h.picked, full) {
         let line = ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.0), egui::Sense::hover()).0;
@@ -188,12 +211,53 @@ fn body(ui: &mut Ui, h: &Hud) {
             ui.label(RichText::new(l).size(13.0).color(GREEN));
         }
     }
+    if let Some(m) = &h.map {
+        match m {
+            Ok(m) => map(ui, m),
+            Err(e) => { ui.label(RichText::new(e).size(13.0).color(dim)); }
+        }
+    }
     if full && h.look.keys {
         ui.add_space(2.0);
-        for line in ["F1 hunt   F2 hunt over   F3 incense   F4 step", "Ctrl+Alt:  R size/off   4 next ghost   5 rule out"] {
+        for line in ["F1 hunt   F2 hunt over   F3 incense   F4 step", "Ctrl+Alt:  R size/off   4 next ghost   5 rule out", "Ctrl+Alt:  O read objectives   M map   N next floor"] {
             ui.label(RichText::new(line).size(11.5).color(Color32::from_gray(140)));
         }
     }
+}
+
+/// The floor plan. It cannot show where you are: only the running game knows that.
+fn map(ui: &mut Ui, m: &Mini) {
+    let real = m.part.size() * m.shape;
+    let wide = ui.available_width();
+    let fit = (wide / real.x.max(1e-3)).min(210.0 / real.y.max(1e-3));
+    let area = ui.allocate_exact_size(Vec2::new(wide, real.y * fit), egui::Sense::hover()).0;
+    let on = Rect::from_center_size(area.center(), real * fit);
+    let p = ui.painter_at(area);
+    if let Some(t) = &m.texture {
+        p.image(t.id(), on, m.part, Color32::WHITE);
+    }
+    let place = |at: [f32; 2]| on.min + (Pos2::new(at[0], at[1]) - m.part.min) / m.part.size() * on.size();
+    if m.texture.is_none() {
+        for r in &m.rooms {
+            p.add(egui::Shape::convex_polygon(r.map(place).to_vec(), Color32::from_gray(48), Stroke::new(1.0, Color32::from_gray(105))));
+        }
+    }
+    // More names than this only cover each other.
+    if m.labels.len() <= 16 {
+        for (at, name) in &m.labels {
+            let at = place(*at);
+            for d in [Vec2::new(1.0, 1.0), Vec2::new(-1.0, -1.0)] {
+                p.text(at + d, Align2::CENTER_CENTER, name, FontId::proportional(9.5), Color32::BLACK);
+            }
+            p.text(at, Align2::CENTER_CENTER, name, FontId::proportional(9.5), Color32::from_gray(215));
+        }
+    }
+    for (at, letter, ink) in &m.marks {
+        let at = place(*at);
+        p.circle(at, 5.5, *ink, Stroke::new(1.0, Color32::BLACK));
+        p.text(at, Align2::CENTER_CENTER, letter, FontId::proportional(8.5), Color32::BLACK);
+    }
+    p.text(area.min + Vec2::new(3.0, 2.0), Align2::LEFT_TOP, &m.name, FontId::proportional(12.0), Color32::from_gray(200));
 }
 
 /// The seven clues in one row, with the key that marks each.
@@ -245,7 +309,7 @@ mod tests {
 
     #[test]
     fn look_survives_a_restart() {
-        let a = Look { mode: Mode::Full, corner: 3, dark: 0.4, keys: false };
+        let a = Look { mode: Mode::Full, corner: 3, dark: 0.4, keys: false, map: false, ear: true };
         // It never starts switched on.
         assert_eq!(Look::load(&a.saved()), Look { mode: Mode::Off, ..a });
         assert_eq!(Look::load("9 7 what"), Look::default());

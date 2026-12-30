@@ -56,6 +56,22 @@ pub struct Speed {
     pub note: &'static str,
 }
 
+/// The game waits 1 / speed seconds between two steps of the ghost, less 0.05 to 0.1 s by chance. On average that is 0.075,
+/// and a step can only sound on the next picture, which gives a few thousandths back.
+const EARLY: f32 = 0.07;
+/// Seconds between a player's own steps, walking and sprinting.
+pub const OWN_STEPS: [f32; 2] = [0.55, 0.4];
+
+/// Speed in m/s of a ghost that takes so many steps a minute.
+// no wiki. no stopwatch. it was in the game the whole time
+pub fn speed_of_steps(per_minute: f32) -> f32 {
+    1.0 / (60.0 / per_minute + EARLY)
+}
+/// Steps a minute of a ghost at so many m/s.
+pub fn steps_of_speed(speed: f32) -> f32 {
+    60.0 / (1.0 / speed - EARLY)
+}
+
 pub fn speed(ghost: i32) -> Speed {
     let s = |min, max, sight, note| Speed { min, max, sight, note };
     match ghost {
