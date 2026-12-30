@@ -94,6 +94,26 @@ pub struct Picked {
     pub looping: Option<String>,
 }
 
+/// One ghost in the journal.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Entry {
+    pub name: String,
+    /// Short name, colour, and whether it was found.
+    pub clues: Vec<(&'static str, Color32, bool)>,
+    pub speed: String,
+    pub hunts: String,
+    pub picked: bool,
+}
+
+/// The page that opens over the rest.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Journal {
+    pub ghosts: Vec<Entry>,
+    /// The clue that tells the most, and how many ghosts are left with and without it.
+    pub next: Option<(&'static str, Color32, usize, usize)>,
+    pub tells: Vec<String>,
+}
+
 /// Everything that is shown.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Hud {
@@ -109,6 +129,7 @@ pub struct Hud {
     pub tasks: Vec<(String, bool)>,
     /// A word about the last key, such as what was read off the board.
     pub note: Option<String>,
+    pub journal: Option<Journal>,
     /// The minimap, or why there is none yet.
     pub map: Option<Result<Arc<Mini>, String>>,
     pub picked: Option<Picked>,
@@ -161,6 +182,9 @@ pub fn draw(ui: &mut Ui, h: &Hud) -> f32 {
 }
 
 fn body(ui: &mut Ui, h: &Hud) {
+    if let Some(j) = &h.journal {
+        return journal(ui, h, j);
+    }
     let full = h.look.mode != Mode::Small;
     let white = Color32::from_gray(235);
     let dim = Color32::from_gray(165);
@@ -219,9 +243,55 @@ fn body(ui: &mut Ui, h: &Hud) {
     }
     if full && h.look.keys {
         ui.add_space(2.0);
-        for line in ["F1 hunt   F2 hunt over   F3 incense   F4 step", "Ctrl+Alt:  R size/off   4 next ghost   5 rule out", "Ctrl+Alt:  O read objectives   M map   N next floor"] {
+        for line in ["F1 hunt   F2 hunt over   F3 incense   F4 step", "Ctrl+Alt:  R size/off   4 next ghost   5 rule out", "Ctrl+Alt:  O read objectives   M map   N next floor", "Ctrl+Alt:  J journal"] {
             ui.label(RichText::new(line).size(11.5).color(Color32::from_gray(140)));
         }
+    }
+}
+
+/// All ghosts that are left, one in each line.
+// the in-game one but it does the thinking
+fn journal(ui: &mut Ui, h: &Hud, j: &Journal) {
+    let (white, dim) = (Color32::from_gray(235), Color32::from_gray(160));
+    ui.label(RichText::new(format!("Journal, {} left", j.ghosts.len())).size(18.0).strong().color(if j.ghosts.is_empty() { RED } else { white }));
+    clues(ui, h);
+    // A hunt does not wait until the page is closed.
+    h.timers.iter().for_each(|t| timer(ui, t));
+    if let Some((name, ink, with, without)) = &j.next {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("look for").size(13.0).color(dim));
+            ui.label(RichText::new(*name).size(14.0).strong().color(*ink));
+            ui.label(RichText::new(format!("{with} left if found, {without} if not")).size(13.0).color(dim));
+        });
+    }
+    let high = if j.ghosts.len() > 16 { 17.0 } else { 21.0 };
+    let size = if j.ghosts.len() > 16 { 11.5 } else { 12.5 };
+    ui.spacing_mut().item_spacing.y = 0.0;
+    for g in &j.ghosts {
+        let b = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), egui::Sense::hover()).0;
+        let p = ui.painter();
+        if g.picked {
+            p.rect_filled(b, 3.0, PURPLE.gamma_multiply(0.2));
+        }
+        let y = b.center().y;
+        p.text(Pos2::new(b.min.x + 4.0, y), Align2::LEFT_CENTER, &g.name, FontId::proportional(size), if g.picked { PURPLE } else { white });
+        for (i, (name, ink, found)) in g.clues.iter().enumerate() {
+            let c = Rect::from_center_size(Pos2::new(b.min.x + 98.0 + i as f32 * 36.0, y), Vec2::new(34.0, high - 3.0));
+            if *found {
+                p.rect_filled(c, 3.0, ink.gamma_multiply(0.85));
+            }
+            p.text(c.center(), Align2::CENTER_CENTER, name, FontId::proportional(size - 1.0), if *found { Color32::BLACK } else { *ink });
+        }
+        p.text(Pos2::new(b.max.x - 58.0, y), Align2::RIGHT_CENTER, &g.speed, FontId::proportional(size - 1.0), white);
+        p.text(Pos2::new(b.max.x - 4.0, y), Align2::RIGHT_CENTER, &g.hunts, FontId::proportional(size - 1.0), dim);
+    }
+    ui.spacing_mut().item_spacing.y = 5.0;
+    ui.add_space(4.0);
+    for t in &j.tells {
+        ui.label(RichText::new(format!("- {t}")).size(13.0).color(white));
+    }
+    if h.look.keys {
+        ui.label(RichText::new("Ctrl+Alt:  J close   4 next ghost   5 rule out").size(11.5).color(Color32::from_gray(140)));
     }
 }
 

@@ -51,6 +51,7 @@ enum Action {
     ReadBoard,
     Minimap,
     NextFloor,
+    Journal,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -88,7 +89,7 @@ const EVIDENCE_KEYS: [(Code, Key, &str); 7] = [
 /// The overlay's own keys, with Ctrl+Alt like the evidence. Not the F keys: graphics drivers like to take those, and
 /// Alt+F4 closes the game.
 // alt+f4 is not a feature. ask me how i know
-const OVERLAY_KEYS: [(Action, Code); 6] = [(Action::ReadBoard, Code::KeyO), (Action::Minimap, Code::KeyM), (Action::NextFloor, Code::KeyN), (Action::Overlay, Code::KeyR), (Action::NextGhost, Code::Digit4), (Action::RuleOut, Code::Digit5)];
+const OVERLAY_KEYS: [(Action, Code); 7] = [(Action::Journal, Code::KeyJ), (Action::ReadBoard, Code::KeyO), (Action::Minimap, Code::KeyM), (Action::NextFloor, Code::KeyN), (Action::Overlay, Code::KeyR), (Action::NextGhost, Code::Digit4), (Action::RuleOut, Code::Digit5)];
 
 enum Pressed {
     Do(Action),
@@ -130,6 +131,7 @@ const HELP: [(&str, &[(&str, &str)]); 6] = [
         ("Ctrl+Alt+R", "overlay: full, small, off"),
         ("Ctrl+Alt+4", "overlay: next ghost that is left"),
         ("Ctrl+Alt+5", "rule that ghost out"),
+        ("Ctrl+Alt+J", "overlay: journal, every ghost that is left"),
         ("Ctrl+Alt+O", "read the objectives off the board on the screen"),
         ("Ctrl+Alt+M / N", "overlay: map on or off / next floor"),
     ]),
@@ -309,6 +311,7 @@ pub struct App {
     checked: Instant,
     /// The overlay as the player set it, and what it shows now.
     look: Look,
+    journal: bool,
     hud: hud::Shared,
 }
 
@@ -459,6 +462,7 @@ impl App {
             muted: get("muted").is_some_and(|s| s == "true"),
             checked: Instant::now(),
             look: Look::load(&get("overlay").unwrap_or_default()),
+            journal: false,
             hud: Default::default(),
         }
     }
@@ -495,6 +499,13 @@ impl App {
             }
             Action::Overlay => self.look.mode = self.look.mode.next(),
             Action::Minimap => self.look.map = !self.look.map,
+            // It opens the overlay too. Nobody asks for a journal to see nothing.
+            Action::Journal => {
+                self.journal = !self.journal || self.look.mode == Mode::Off;
+                if self.look.mode == Mode::Off {
+                    self.look.mode = Mode::Full;
+                }
+            }
             Action::NextFloor => self.map_tab.next_floor(),
             // These need the game's data, so poll does them.
             Action::NextGhost | Action::RuleOut | Action::ReadBoard => {}
@@ -670,7 +681,34 @@ impl App {
             tell: rules::abilities(x.id).first().map_or(String::new(), |a| (*a).to_owned()),
             looping: self.ring.known(x.id, self.map).or_else(|| self.guide.ring.known(x.id, self.map)),
         });
-        Hud { look: self.look.clone(), clues, left: left.iter().map(|x| x.name.clone()).collect(), timers, steps, ear, tasks, note, map, picked }
+        Hud { look: self.look.clone(), clues, left: left.iter().map(|x| x.name.clone()).collect(), timers, steps, ear, tasks, note, map, picked, journal: self.journal.then(|| self.journal_now(g, factor)) }
+    }
+
+    fn journal_now(&self, g: &Game, factor: f32) -> hud::Journal {
+        let left = self.remaining(g);
+        let span = |a: f32, b: f32| if a == b { format!("{a:.2}") } else { format!("{a:.1}-{b:.1}") };
+        let ghosts = left.iter().map(|x| {
+            let (s, h) = (rules::speed(x.id), rules::hunt(x.id));
+            hud::Entry {
+                name: x.name.clone(),
+                clues: x.evidence.iter().map(|e| (chip(*e).0, chip(*e).1, self.marks[*e as usize - 1] == Mark::Found)).collect(),
+                speed: span(s.min * factor, s.max * factor),
+                hunts: if h.min == h.max { format!("{}%", h.max) } else { format!("{}-{}%", h.min, h.max) },
+                picked: Some(x.id) == self.selected,
+            }
+        }).collect();
+        // The best clue is the one whose worse outcome leaves the fewest.
+        let with = |e: Evidence, m: Mark| {
+            let mut marks = self.marks;
+            marks[e as usize - 1] = m;
+            self.fitting(g, &marks).iter().filter(|x| !self.excluded.contains(&x.id)).count()
+        };
+        let next = Evidence::ALL.iter().filter(|e| self.marks[**e as usize - 1] == Mark::Unknown)
+            .map(|e| (*e, with(*e, Mark::Found), with(*e, Mark::RuledOut)))
+            .filter(|n| n.1 > 0 && n.1.max(n.2) < left.len()).min_by_key(|n| n.1.max(n.2))
+            .map(|(e, a, b)| (e.name(), chip(e).1, a, b));
+        let tells = self.selected.filter(|id| left.iter().any(|x| x.id == *id)).map_or(Vec::new(), |id| rules::abilities(id).iter().map(|a| (*a).to_owned()).collect());
+        hud::Journal { ghosts, next, tells }
     }
 
     /// Tells the overlay when something changed. It is only drawn again then, so it costs the game next to nothing.
@@ -1808,10 +1846,10 @@ mod tests {
     #[test]
     fn hotkeys_do_not_clash() {
         let mut ids: Vec<u32> = hotkeys().iter().map(|k| k.0.id()).collect();
-        assert_eq!(ids.len(), 24);
+        assert_eq!(ids.len(), 25);
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 24);
+        assert_eq!(ids.len(), 25);
     }
 
     #[test]
