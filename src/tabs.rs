@@ -851,7 +851,7 @@ pub struct GuideTab {
     /// The picked page starts at its top.
     fresh: bool,
     sight: crate::sight::Sight,
-    ring: crate::ring::Looper,
+    pub ring: crate::ring::Looper,
 }
 
 /// A page in blocks: what comes before the first bold line, then each bold line with its text.

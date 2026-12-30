@@ -5,6 +5,7 @@ use crate::plain;
 use crate::rules::{self, Mark};
 use crate::sound::Sound;
 use crate::voice::Voices;
+use crate::hud::{self, Hud, Look, Mode};
 use crate::gear::{self, BoardTab, StoreTab};
 use crate::flow;
 use crate::photo::{self, Album, Key as Shot};
@@ -44,6 +45,9 @@ enum Action {
     Cooldown,
     Tap,
     Reset,
+    Overlay,
+    NextGhost,
+    RuleOut,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -78,6 +82,11 @@ const EVIDENCE_KEYS: [(Code, Key, &str); 7] = [
     (Code::KeyE, Key::E, "E"), (Code::KeyZ, Key::Z, "Z"), (Code::Backquote, Key::Backtick, "`"),
 ];
 
+/// The overlay's own keys, with Ctrl+Alt like the evidence. Not the F keys: graphics drivers like to take those, and
+/// Alt+F4 closes the game.
+// alt+f4 is not a feature. ask me how i know
+const OVERLAY_KEYS: [(Action, Code); 3] = [(Action::Overlay, Code::KeyR), (Action::NextGhost, Code::Digit4), (Action::RuleOut, Code::Digit5)];
+
 enum Pressed {
     Do(Action),
     Evidence(usize),
@@ -98,6 +107,9 @@ fn hotkeys() -> Vec<(HotKey, Pressed)> {
     for (i, k) in EVIDENCE_KEYS.iter().enumerate() {
         out.push((HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), k.0), Pressed::Evidence(i)));
     }
+    for (action, code) in OVERLAY_KEYS {
+        out.push((HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), code), Pressed::Do(action)));
+    }
     out
 }
 
@@ -112,6 +124,9 @@ const HELP: [(&str, &[(&str, &str)]); 6] = [
         ("Ctrl+F2", "setup start"),
         ("Ctrl+F3", "reset all"),
         ("Ctrl+Alt + 1 2 3 Q E Z `", "evidence: found, no, clear"),
+        ("Ctrl+Alt+R", "overlay: full, small, off"),
+        ("Ctrl+Alt+4", "overlay: next ghost that is left"),
+        ("Ctrl+Alt+5", "rule that ghost out"),
     ]),
     ("In this window", &[
         ("1 2 3 Q E Z `", "evidence, in the order of the list"),
@@ -206,6 +221,12 @@ fn hunt_text(ghost: i32) -> String {
     if h.min == h.max { format!("{}%", h.max) } else { format!("{} to {}%", h.min, h.max) }
 }
 
+/// Whether measured steps can be this ghost while it does not see anyone. 5% off is as good as tapping gets.
+fn speed_fits(ghost: i32, v: f32, factor: f32) -> bool {
+    let s = rules::speed(ghost);
+    (s.min * factor * 0.95..=s.max * factor * 1.05).contains(&v)
+}
+
 fn key(action: Action) -> &'static str {
     KEYS.iter().find(|k| k.0 == action).map_or("", |k| k.3)
 }
@@ -274,6 +295,9 @@ pub struct App {
     muted: bool,
     /// When the sounds were last checked against the timers.
     checked: Instant,
+    /// The overlay as the player set it, and what it shows now.
+    look: Look,
+    hud: hud::Shared,
 }
 
 fn start_load(dir: &str, ctx: &egui::Context) -> State {
@@ -418,6 +442,8 @@ impl App {
             level: get("level").and_then(|s| s.parse().ok()).unwrap_or(0),
             muted: get("muted").is_some_and(|s| s == "true"),
             checked: Instant::now(),
+            look: Look::load(&get("overlay").unwrap_or_default()),
+            hud: Default::default(),
         }
     }
 
@@ -444,6 +470,9 @@ impl App {
                     self.taps.remove(0);
                 }
             }
+            Action::Overlay => self.look.mode = self.look.mode.next(),
+            // These need the game's data, so poll does them.
+            Action::NextGhost | Action::RuleOut => {}
             Action::Reset => {
                 self.marks = Default::default();
                 self.hunt_sanity = None;
@@ -466,6 +495,7 @@ impl App {
         for e in pressed {
             if e.state == HotKeyState::Pressed {
                 match hotkeys().into_iter().find(|k| k.0.id() == e.id).map(|k| k.1) {
+                    Some(Pressed::Do(a @ (Action::NextGhost | Action::RuleOut))) => self.with_game(|app, g| app.step_ghost(g, a == Action::RuleOut)),
                     Some(Pressed::Do(a)) => self.act(a),
                     Some(Pressed::Evidence(i)) => self.marks[i] = next_mark(self.marks[i]),
                     None => {}
@@ -488,6 +518,118 @@ impl App {
                 };
             }
         }
+    }
+
+    /// Takes the game out for a moment, so that the app can be changed while reading it.
+    fn with_game(&mut self, f: impl FnOnce(&mut Self, &Game)) {
+        match std::mem::replace(&mut self.state, State::Failed(String::new())) {
+            State::Ready(g) => {
+                f(self, &g);
+                self.state = State::Ready(g);
+            }
+            other => self.state = other,
+        }
+    }
+
+    /// Goes to the next ghost that is left, for the overlay. With `out` the one it leaves is ruled out.
+    fn step_ghost(&mut self, g: &Game, out: bool) {
+        let left: Vec<i32> = self.remaining(g).iter().map(|x| x.id).collect();
+        let at = left.iter().position(|id| Some(*id) == self.selected);
+        if out {
+            // Only what the overlay shows, never a guess.
+            let Some(i) = at else { return };
+            self.rule_out(left[i]);
+        }
+        self.selected = match at {
+            _ if left.is_empty() => None,
+            None => Some(left[0]),
+            Some(_) if out && left.len() == 1 => None,
+            Some(i) => Some(left[(i + 1) % left.len()]),
+        };
+    }
+
+    /// What the overlay shows right now.
+    fn hud_now(&self, g: &Game) -> Hud {
+        let left = self.remaining(g);
+        let factor = rules::speed_factor(&g.difficulties[self.difficulty], self.blood_moon);
+        let clues = Evidence::ALL.iter().map(|e| {
+            let i = *e as usize - 1;
+            let mut marks = self.marks;
+            marks[i] = Mark::Found;
+            let open = self.fitting(g, &marks).iter().any(|x| !self.excluded.contains(&x.id));
+            (EVIDENCE_KEYS[i].2, chip(*e).0, chip(*e).1, self.marks[i], open)
+        }).collect();
+        let timers = self.timer_steps(g).into_iter().filter_map(|(name, started, steps)| {
+            let t = started?.elapsed().as_secs_f32();
+            let next = steps.iter().find(|s| t < s.0);
+            let from = steps.iter().rev().find(|x| x.0 <= t).map_or(0.0, |x| x.0);
+            Some(hud::Timer {
+                name: match name { "Smudge" => "Incense", "Cooldown" => "Hunt over", n => n },
+                seconds: next.map_or(t, |s| (s.0 - t).ceil()) as i32,
+                until: next.map(|s| s.1),
+                // In steps, for the same reason as whole seconds.
+                part: next.map_or(0.0, |s| (((s.0 - t) / (s.0 - from)) * 100.0).ceil() / 100.0),
+            })
+        }).collect();
+        let steps = self.bpm().map(|b| match self.step_base {
+            Some(base) => {
+                let v = rules::BASE_SPEED * b / base;
+                (format!("{v:.2} m/s"), Some(left.iter().filter(|x| speed_fits(x.id, v, factor)).map(|x| x.name.clone()).collect()))
+            }
+            None => (format!("{b:.0} steps/min"), None),
+        });
+        let picked = left.iter().find(|x| Some(x.id) == self.selected).or(left.first().filter(|_| left.len() == 1)).map(|x| hud::Picked {
+            name: x.name.clone(),
+            speed: speed_text(x.id, factor),
+            hunts: hunt_text(x.id),
+            tell: rules::abilities(x.id).first().map_or(String::new(), |a| (*a).to_owned()),
+            looping: self.ring.known(x.id, self.map).or_else(|| self.guide.ring.known(x.id, self.map)),
+        });
+        Hud { look: self.look.clone(), clues, left: left.iter().map(|x| x.name.clone()).collect(), timers, steps, picked }
+    }
+
+    /// Tells the overlay when something changed. It is only drawn again then, so it costs the game next to nothing.
+    fn update_hud(&mut self, ctx: &egui::Context) {
+        let now = match &self.state {
+            State::Ready(g) if self.look.mode != Mode::Off => self.hud_now(g),
+            _ => return,
+        };
+        if let Ok(mut old) = self.hud.lock() {
+            if *old != now {
+                *old = now;
+                ctx.request_repaint_of(hud::id());
+            }
+        }
+    }
+
+    fn overlay_menu(&mut self, ui: &mut Ui) {
+        let on = self.look.mode != Mode::Off;
+        let name = RichText::new("In-game overlay").color(if on { GREEN } else { ui.visuals().text_color() });
+        let menu = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        egui::containers::menu::MenuButton::new(name).config(menu).ui(ui, |ui| {
+            ui.set_width(270.0);
+            ui.horizontal(|ui| {
+                for (m, name) in [(Mode::Off, "Off"), (Mode::Full, "Full"), (Mode::Small, "Small")] {
+                    ui.selectable_value(&mut self.look.mode, m, name);
+                }
+                ui.weak("Ctrl+Alt+R");
+            });
+            egui::Grid::new("overlay corner").num_columns(2).show(ui, |ui| {
+                for (i, name) in hud::CORNERS.iter().enumerate() {
+                    ui.selectable_value(&mut self.look.corner, i, *name);
+                    if i % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("dark");
+                ui.add(egui::Slider::new(&mut self.look.dark, 0.0..=1.0).show_value(false));
+            });
+            ui.checkbox(&mut self.look.keys, "show the keys");
+            ui.separator();
+            ui.weak("Set the game to borderless window. Clicks go through it, so use the keys. It only knows what you mark, it never looks into the game.");
+        });
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -1417,6 +1559,9 @@ impl App {
             if ui.button(format!("New game ({})", key(Action::Reset))).on_hover_text("Clears evidence and timers. A brings the evidence back").clicked() {
                 self.act(Action::Reset);
             }
+            if matches!(self.state, State::Ready(_)) {
+                self.overlay_menu(ui);
+            }
             if ui.button("Shortcuts (Esc)").clicked() {
                 self.help = !self.help;
             }
@@ -1468,16 +1613,36 @@ impl eframe::App for App {
         storage.set_string("microphone", self.speech.wanted.clone());
         storage.set_string("lines", self.speech.lines());
         storage.set_string("level", self.level.to_string());
+        storage.set_string("overlay", self.look.saved());
         storage.set_string("muted", self.muted.to_string());
         if let Some(b) = self.step_base {
             storage.set_string("step_base", b.to_string());
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.poll(ui.ctx());
+    /// See-through where the overlay shows nothing. The main window paints all of itself.
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
+    /// Runs before every pass, and also while the window is minimized. So keys, beeps and the overlay go on then.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let before = self.look.mode == Mode::Off;
+        self.poll(ctx);
+        self.with_game(|app, g| app.alerts(g));
+        self.update_hud(ctx);
+        if before != (self.look.mode == Mode::Off) {
+            // The overlay is opened and closed by a pass of the main window, even a hidden one.
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaintWhileHidden);
+        }
         if self.smudge.or(self.hunt).or(self.cooldown).or(self.start).is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(100));
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        if self.look.mode != Mode::Off && matches!(self.state, State::Ready(_)) {
+            hud::show(ui.ctx(), &self.hud);
         }
         egui::Panel::top("top").show(ui, |ui| self.top(ui));
         if !matches!(self.state, State::Ready(_)) {
@@ -1503,7 +1668,6 @@ impl eframe::App for App {
         }
         // Taken out so the views can borrow the game while changing the app.
         let State::Ready(g) = std::mem::replace(&mut self.state, State::Failed(String::new())) else { return };
-        self.alerts(&g);
         self.shortcuts(ui.ctx(), &g);
         if self.compact || self.tab != Tab::Speech {
             self.speech.leave();
@@ -1551,6 +1715,7 @@ impl eframe::App for App {
         self.help_window(ui.ctx());
         self.track(ui.input(|i| i.pointer.any_down()));
         self.state = State::Ready(g);
+        self.update_hud(ui.ctx());
     }
 }
 
@@ -1561,9 +1726,18 @@ mod tests {
     #[test]
     fn hotkeys_do_not_clash() {
         let mut ids: Vec<u32> = hotkeys().iter().map(|k| k.0.id()).collect();
-        assert_eq!(ids.len(), 18);
+        assert_eq!(ids.len(), 21);
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 18);
+        assert_eq!(ids.len(), 21);
+    }
+
+    #[test]
+    fn steps_fit_the_right_ghosts() {
+        use crate::rules::id;
+        assert!(speed_fits(id::SPIRIT, 1.68, 1.0) && !speed_fits(id::SPIRIT, 2.2, 1.0));
+        assert!(speed_fits(id::REVENANT, 2.9, 1.0) && !speed_fits(id::ASWANG, 1.7, 1.0));
+        // Everything is 15% faster on a Blood Moon.
+        assert!(speed_fits(id::SPIRIT, 1.95, 1.15));
     }
 }

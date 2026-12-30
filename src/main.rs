@@ -17,6 +17,7 @@ mod game;
 mod gear;
 mod haunt;
 mod items;
+mod hud;
 mod hunt;
 mod kit;
 mod level;
@@ -75,7 +76,8 @@ fn main() -> eframe::Result {
         }
     }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default().with_title("phasmo").with_icon(icon()).with_inner_size(WINDOW).with_min_inner_size([300.0, 220.0]),
+        // Only the overlay is see-through, but all windows share what the first one asks the graphics driver for.
+        viewport: eframe::egui::ViewportBuilder::default().with_transparent(true).with_title("phasmo").with_icon(icon()).with_inner_size(WINDOW).with_min_inner_size([300.0, 220.0]),
         ..Default::default()
     };
     eframe::run_native("phasmo", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))

@@ -557,6 +557,14 @@ fn colour(t: f32) -> Color32 {
 }
 
 impl Looper {
+    /// What was found for this ghost, if this map was already worked out. Reading a map is too slow to do it for the overlay.
+    pub fn known(&self, ghost: i32, map: usize) -> Option<String> {
+        let (pick, Slot::Done(Ok(times))) = self.times.as_ref()? else { return None };
+        let Some(Slot::Done(Ok(rings))) = &self.rings else { return None };
+        let (ring, b) = (rings.get(*pick)?, times.get(&(ghost, usual(ghost)))?);
+        (self.map == Some(map)).then(|| if b.time >= HUNT { format!("Loop {}: lasts a whole hunt", ring.room) } else { format!("Loop {}: about {:.0} s", ring.room, b.time) })
+    }
+
     fn load(&mut self, ui: &Ui, g: &Game) {
         if self.map.is_none() {
             let named = |n: &str| g.maps.iter().position(|m| m.level.is_some_and(|l| g.data.join(format!("level{l}")).exists()) && !m.restricted && m.name.contains(n));
