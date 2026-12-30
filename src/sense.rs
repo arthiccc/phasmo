@@ -46,6 +46,26 @@ impl Drop for Ear {
     }
 }
 
+/// What is in front on the screen.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Front {
+    /// The game is not open.
+    #[default]
+    NoGame,
+    Game,
+    /// The game has the screen for itself. Then Windows draws no other window over it.
+    Alone,
+    /// This app, while the game is open.
+    Phasmo,
+    Other,
+}
+
+/// Looks only at which window is in front and what it is called.
+pub fn front() -> Front {
+    sys::front()
+}
+
 /// Every word on the screen the game is on.
 pub fn screen() -> Result<Vec<Word>, String> {
     sys::screen()
@@ -84,7 +104,24 @@ mod sys {
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED};
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow, GetWindowRect};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId};
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+
+    pub fn front() -> Front {
+        // SAFETY: asks Windows about windows, changes nothing.
+        unsafe {
+            // A folder can have the game's name as well, so what kind of window it is counts too.
+            let game = FindWindowW(w!("UnityWndClass"), w!("Phasmophobia")).or_else(|e| if std::env::var_os("PHASMO_SAMPLE").is_some() { FindWindowW(None, w!("Phasmophobia")) } else { Err(e) });
+            let Ok(game) = game else { return Front::NoGame };
+            let top = GetForegroundWindow();
+            if top == game {
+                return if SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) { Front::Alone } else { Front::Game };
+            }
+            let mut owner = 0;
+            GetWindowThreadProcessId(top, Some(&mut owner));
+            if owner == std::process::id() { Front::Phasmo } else { Front::Other }
+        }
+    }
 
     fn text<E: std::fmt::Display>(e: E) -> String {
         e.to_string()
@@ -234,6 +271,13 @@ mod sys {
 mod sys {
     use super::*;
 
+    pub fn front() -> Front {
+        match std::env::var("PHASMO_FRONT").as_deref() {
+            Ok("game") => Front::Game,
+            Ok("alone") => Front::Alone,
+            _ => Front::NoGame,
+        }
+    }
     pub fn listen(stop: &AtomicBool, tell: &dyn Fn(Option<f32>)) -> Result<(), String> {
         let said = std::env::var("PHASMO_EAR").map_err(|_| "only on Windows".to_owned())?;
         tell(said.parse().ok());
