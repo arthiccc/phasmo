@@ -315,6 +315,20 @@ pub struct App {
     hud: hud::Shared,
 }
 
+/// Stand-in data without a game, to try the windows themselves.
+fn sample() -> Game {
+    use Evidence::*;
+    let ghost = |id, name: &str, evidence| game::Ghost { id, name: name.into(), evidence, text: String::new() };
+    Game {
+        version: rules::VERSION.into(),
+        ghosts: vec![ghost(rules::id::SPIRIT, "Spirit", [Emf, SpiritBox, Writing]), ghost(rules::id::JINN, "Jinn", [Emf, Ultraviolet, Freezing]), ghost(rules::id::REVENANT, "Revenant", [Orb, Writing, Freezing])],
+        difficulties: vec![game::Difficulty { name: "Sample".into(), pill: 40, start_sanity: 100, drain: 1.0, player_speed: 1.0, evidence: 3, hunt_length: game::Level::Medium, grace: 3, ghost_speed: 1.0, setup: 120 }],
+        maps: vec![game::Map { name: "Sample".into(), size: 0, rooms: 1, floors: 1, restricted: false, level: None }],
+        media: Vec::new(), equipment: Vec::new(), phrases: Vec::new(), items: Vec::new(), board: Default::default(), store: Err("sample".into()), hand: None,
+        data: PathBuf::new(), scripts: Default::default(),
+    }
+}
+
 fn start_load(dir: &str, ctx: &egui::Context) -> State {
     let (tx, rx) = channel();
     let (dir, ctx) = (PathBuf::from(dir), ctx.clone());
@@ -406,7 +420,7 @@ impl App {
         }));
         HOTKEYS.with(|h| *h.borrow_mut() = Some(rx));
         Self {
-            state: start_load(&dir, &cc.egui_ctx),
+            state: if dir == "sample" { State::Ready(sample()) } else { start_load(&dir, &cc.egui_ctx) },
             dir,
             _hotkeys: manager,
             hotkeys_ok,

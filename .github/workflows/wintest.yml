@@ -1,0 +1,20 @@
+name: wintest
+on:
+  push:
+    branches: [wintest]
+jobs:
+  look:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GALLIUM_DRIVER: llvmpipe
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          $env:CARGO_PROFILE_RELEASE_LTO="false"; $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16"
+          cargo build --release --locked
+      - run: |
+          gh release download -R pal1000/mesa-dist-win --pattern "*release-msvc.7z" -O mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          Copy-Item mesa/x64/*.dll target/release/
+      - run: pwsh -File .github/wintest.ps1

@@ -148,6 +148,9 @@ pub fn show(ctx: &egui::Context, hud: &Shared) {
         .with_resizable(false).with_transparent(true).with_has_shadow(false).with_always_on_top().with_taskbar(false).with_active(false).with_mouse_passthrough(true);
     ctx.show_viewport_deferred(id(), window, move |ui, _| {
         let Ok(now) = hud.lock().map(|h| h.clone()) else { return };
+        if std::env::var_os("PHASMO_OLD").is_none() {
+            appear();
+        }
         let room = ui.max_rect().height();
         let tall = draw(ui, &now).ceil();
         // As large as what it says, so it hides no more of the game than it has to.
@@ -163,6 +166,23 @@ pub fn show(ctx: &egui::Context, hud: &Shared) {
         }
     });
 }
+
+/// Lets clicks through on Windows. Such a window stays invisible there until it is told how solid it is, and the window
+/// library does not do that.
+#[cfg(windows)]
+fn appear() {
+    use windows::core::w;
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SetLayeredWindowAttributes, LWA_ALPHA};
+    // SAFETY: looks for our own window by its name and changes only that one.
+    unsafe {
+        if let Ok(own) = FindWindowW(None, w!("phasmo overlay")) {
+            let _ = SetLayeredWindowAttributes(own, COLORREF(0), 255, LWA_ALPHA);
+        }
+    }
+}
+#[cfg(not(windows))]
+fn appear() {}
 
 fn corner(n: usize, screen: Vec2, tall: f32) -> Pos2 {
     Pos2::new(if n % 2 == 0 { EDGE } else { screen.x - WIDE - EDGE }, if n < 2 { EDGE } else { screen.y - tall - EDGE })
